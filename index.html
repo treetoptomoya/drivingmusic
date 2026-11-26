@@ -65,7 +65,7 @@
     cursor: pointer; padding: 0; }
   .fab svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.2;
     stroke-linecap: round; stroke-linejoin: round; }
-  .fab.add { background: var(--accent); color: var(--accent-ink); font-size: 30px; line-height: 1; }
+  .fab.hi { background: var(--accent); color: var(--accent-ink); }   /* green until songs are loaded */
   .fab.on { background: var(--accent); color: var(--accent-ink); }
   .fab:active { transform: scale(.94); }
   body.searching #shuffle, body.searching #add { display: none; }
@@ -79,14 +79,14 @@
   body.searching .acts { right: 10px; }
 
   /* ---------- Big play/pause pad ---------- */
-  .pad { position: absolute; top: 74px; right: 14px; z-index: 3; width: 110px; height: 150px;
+  .pad { position: absolute; top: 74px; right: 14px; z-index: 3; width: 110px; height: max(150px, calc(50dvh - 74px - env(safe-area-inset-top)));
     border-radius: 26px; cursor: pointer; color: var(--text);
     background: var(--glass);
     -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5);
     box-shadow: 0 4px 14px rgba(0,0,0,.18); }
   .pad:active { transform: scale(.97); }
   body.searching .pad { display: none; }
-  .pad > svg { position: absolute; top: 30px; left: 50%; width: 44px; height: 44px; margin-left: -22px;
+  .pad > svg { position: absolute; top: calc((100% - 60px) / 2 - 22px); left: 50%; width: 44px; height: 44px; margin-left: -22px;
     fill: currentColor; pointer-events: none; }
   .mini { position: absolute; bottom: 10px; width: 40px; height: 40px; border-radius: 50%; border: 0;
     padding: 0; display: grid; place-items: center; cursor: pointer;
@@ -124,9 +124,9 @@
     .bar { padding: 4px 14px; }
     .bar { min-height: 52px; }
     .btn { width: 40px; height: 40px; }
-    .row { padding-right: 114px; } .acts { right: 114px; }
-    .pad { top: 60px; width: 92px; height: 100px; border-radius: 22px; }
-    .pad > svg { top: 14px; width: 34px; height: 34px; margin-left: -17px; }
+    .row { padding-right: 180px; } .acts { right: 180px; }
+    .pad { top: 60px; bottom: 10px; width: 156px; height: auto; border-radius: 24px; }
+    .pad > svg { top: calc((100% - 50px) / 2 - 20px); width: 40px; height: 40px; margin-left: -20px; }
     .mini { width: 34px; height: 34px; bottom: 8px; }
     .mini.l { left: 8px; } .mini.r { right: 8px; }
     .list { padding-top: 62px; }
@@ -143,7 +143,7 @@
 
 <section class="queue">
   <div class="list" id="list"></div>
-  <div class="empty" id="empty">Tap ＋ to add music</div>
+  <div class="empty" id="empty">Tap the folder button to add music</div>
   <div class="search"><input id="q" type="search" placeholder="Search songs" autocomplete="off" autocorrect="off" spellcheck="false"></div>
   <div class="float">
     <button class="fab" id="shuffle" aria-label="Randomize">
@@ -152,7 +152,9 @@
     <button class="fab" id="searchBtn" aria-label="Search">
       <svg viewBox="0 0 24 24" id="searchIcon"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     </button>
-    <button class="fab add" id="add" aria-label="Add music">＋</button>
+    <button class="fab hi" id="add" aria-label="Add music">
+      <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+    </button>
   </div>
   <div class="pad" id="pad" role="button" aria-label="Play">
     <svg viewBox="0 0 24 24" id="padIcon"><path d="M8 5v14l11-7z"/></svg>
@@ -308,6 +310,7 @@ function render() {
   const first = list.children.length === 0;
   list.innerHTML = '';
   $('empty').style.display = library.size ? 'none' : 'flex';
+  $('add').classList.toggle('hi', !library.size);
 
   if (searching) {
     const term = $('q').value.trim().toLowerCase();

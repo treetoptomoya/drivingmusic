@@ -35,7 +35,9 @@
 
   /* ---------- Queue ---------- */
   .queue { position: relative; flex: 1; min-height: 0; }
-  .list { position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  /* overflow-x hidden: a row dragged right would otherwise make the list sideways-scrollable,
+     and Safari would steal the swipe */
+  .list { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
     padding: 70px 0 6px;
     -webkit-mask-image: linear-gradient(to top, #000 0%, #000 48%, rgba(0,0,0,.5) 93%, transparent 100%);
             mask-image: linear-gradient(to top, #000 0%, #000 48%, rgba(0,0,0,.5) 93%, transparent 100%); }
@@ -57,6 +59,7 @@
     box-shadow: -10px 0 12px -2px var(--bg); }
   .act.plus { font-size: 20px; padding: 0; width: 40px; }
   .act.go { background: var(--accent); color: var(--accent-ink); padding: 0; width: 40px; }
+  .act.minus { font-size: 22px; padding: 0; width: 40px; background: rgba(210,60,60,.55); color: #fff; }
   .act:active { transform: scale(.93); }
   .empty { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center;
     padding-bottom: 28px; color: var(--muted); font-size: 15px; pointer-events: none; }
@@ -71,7 +74,21 @@
   .fab.hi { background: var(--accent); color: var(--accent-ink); }   /* green until songs are loaded */
   .fab.on { background: var(--accent); color: var(--accent-ink); }
   .fab:active { transform: scale(.94); }
-  body.searching #shuffle, body.searching #add { display: none; }
+  body.searching #shuffle, body.searching #add, body.searching #filterBtn { display: none; }
+
+  /* ---------- Artist filter panel ---------- */
+  .chips { display: none; position: absolute; top: 72px; left: 14px; right: 14px; z-index: 4;
+    max-height: 55%; overflow-y: auto; padding: 10px; border-radius: 22px;
+    flex-wrap: wrap; gap: 8px; background: var(--surface); box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+  body.filtering .chips { display: flex; }
+  body.filtering .pad { display: none; }
+  .chip { height: 38px; padding: 0 14px; border-radius: 19px; border: 0; cursor: pointer;
+    background: var(--pill); color: var(--text); font-size: 15px; font-weight: 600; }
+  .chip small { font-weight: 400; color: var(--muted); margin-left: 4px; }
+  .chip.on { background: var(--accent); color: var(--accent-ink); }
+  .chip.on small { color: inherit; opacity: .7; }
+  .chip.clear { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1.5px var(--line); }
+  .chip:active { transform: scale(.94); }
   .search { display: none; position: absolute; top: 10px; left: 14px; right: 76px; z-index: 3; }
   body.searching .search { display: block; }
   .search input { width: 100%; height: 52px; border-radius: 26px; border: 0; padding: 0 18px;
@@ -135,6 +152,7 @@
     .mini.l { left: 8px; } .mini.r { right: 8px; }
     .list { padding-top: 62px; }
     .float, .search { top: 6px; }
+    .chips { top: 60px; right: 180px; max-height: calc(100% - 70px); }
     .fab, .search input { width: 46px; height: 46px; }
     .search input { width: 100%; }
     .search { right: 70px; }
@@ -149,7 +167,11 @@
   <div class="list" id="list"></div>
   <div class="empty" id="empty">Tap the folder button to add music</div>
   <div class="search"><input id="q" type="search" placeholder="Search songs" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+  <div class="chips" id="chips"></div>
   <div class="float">
+    <button class="fab" id="filterBtn" aria-label="Filter by artist">
+      <svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/></svg>
+    </button>
     <button class="fab" id="shuffle" aria-label="Randomize">
       <svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
     </button>
@@ -196,13 +218,24 @@ const CLOSE_ICON = '<path d="M6 6l12 12M18 6 6 18"/>';
    cur     : playing song  { id, up }  (up = it's an Up next copy)
    upNext  : copies waiting to play first   [{ key, id }]  (index 0 plays first)
    queue   : the cycling queue of song ids  (index 0 plays next)
-   history : songs already heard, for ⏮      [{ id, up }]                     */
+   history : songs already heard, for ⏮      [{ id, up }]
+   filter  : artists picked with the filter button (empty = show everything)   */
 const library = new Map();
 let cur = null, upNext = [], queue = [], history = [];
 let nextId = 1, nextKey = 1;
-let shuffle = false, searching = false, dragging = false;
+let shuffle = false, searching = false, filtering = false, dragging = false;
+const filter = new Set();
+const WINDOW = 10;    // the "next 10" at the bottom of the queue
+const RECENT = 10;    // songs played this recently can't be drawn into the next 10
 
 const song = id => library.get(id);
+// File names look like 01C_ハルジオン_YOASOBI — the artist is whatever follows the last "_"
+function artistOf(title) {
+  const parts = title.split('_');
+  const a = parts.length > 1 ? parts[parts.length - 1].trim() : '';
+  return a || 'Other';
+}
+const visible = id => !filter.size || filter.has(song(id).artist);
 
 /* ---------- Adding files ---------- */
 $('add').onclick = () => $('file').click();
@@ -212,12 +245,13 @@ $('file').onchange = e => {
   if (!files.length) return;
   const ids = files.map(f => {
     const id = nextId++;
-    library.set(id, { id, title: f.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(f) });
+    const title = f.name.replace(/\.[^.]+$/, '');
+    library.set(id, { id, title, artist: artistOf(title), url: URL.createObjectURL(f) });
     return id;
   });
   if (!cur) { setCurrent({ id: ids.shift(), up: false }, false); }
   queue.push(...ids);                       // new songs go to the far end (top of the list)
-  if (shuffle) reshuffle();
+  if (filtering) renderChips();
   render();
 };
 
@@ -230,40 +264,58 @@ function setCurrent(c, autoplay) {
   if (autoplay) audio.play().catch(() => {});
   updateSession();
 }
-// The song that was playing is done: remember it, and cycle it to the end of the queue.
-// Returns the id that went to the end (or null for an Up next copy).
+// The song that was playing is done: remember it, and cycle it to the end of the queue (top of the list).
 function retireCurrent() {
-  if (!cur) return null;
+  if (!cur) return;
   history.push(cur);
-  if (!cur.up) { queue.push(cur.id); return cur.id; }
-  return null;
+  if (!cur.up) queue.push(cur.id);
 }
 
-// Randomize: shuffle the whole queue, but keep the song that just finished at the very end
-function reshuffle(keepLast = null) {
-  const tail = (keepLast != null && queue[queue.length - 1] === keepLast) ? [queue.pop()] : [];
-  for (let i = queue.length - 1; i > 0; i--) {
+function shuffleArr(a) {
+  for (let i = a.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    [queue[i], queue[j]] = [queue[j], queue[i]];
+    [a[i], a[j]] = [a[j], a[i]];
   }
-  queue.push(...tail);
+  return a;
+}
+// Pick a fresh random "next 10" from the (filtered) queue, skipping songs heard recently.
+// They go to the bottom of the queue; everything else keeps its order above them.
+function redraw() {
+  const recent = new Set(history.slice(-RECENT).map(h => h.id));
+  if (cur) recent.add(cur.id);              // an Up next copy may be playing while its original sits in the queue
+  const pool = shuffleArr(queue.filter(id => visible(id) && !recent.has(id)));
+  const pick = pool.slice(0, WINDOW), picked = new Set(pick);
+  queue = [...pick, ...queue.filter(id => !picked.has(id))];
+}
+// Full shuffle (turning Randomize on, or changing the filter). Recent songs stay at the top.
+function reshuffleAll() {
+  const recent = new Set(history.slice(-RECENT).map(h => h.id));
+  const rest = shuffleArr(queue.filter(id => !recent.has(id)));
+  queue = [...rest, ...queue.filter(id => recent.has(id))];
+}
+// Index in `queue` of the first song that passes the filter
+const firstVisible = () => queue.findIndex(visible);
+// Is queue[j] one of the next 10 the user can see at the bottom?
+function inWindow(j) {
+  let n = 0;
+  for (let i = 0; i < j; i++) if (visible(queue[i])) n++;
+  return n < WINDOW;
 }
 
-function play(c) {
-  const last = retireCurrent();
-  if (shuffle) reshuffle(last);
-  setCurrent(c, true);
-  render();
-}
-
+// Song ended or ⏭: Up next first, otherwise the song you could see at the bottom. Then a fresh 10.
 function next() {
   if (!cur) return;
-  const last = retireCurrent();
-  if (shuffle) reshuffle(last);
+  retireCurrent();
   if (upNext.length) setCurrent({ id: upNext.shift().id, up: true }, true);
-  else if (queue.length) setCurrent({ id: queue.shift(), up: false }, true);
+  else if (queue.length) {
+    const j = Math.max(0, firstVisible());   // nothing matches the filter? just take the next one
+    setCurrent({ id: queue.splice(j, 1)[0], up: false }, true);
+  }
+  else { history.pop(); render(); return; }   // nothing to play
+  if (shuffle) redraw();
   render();
 }
+// ⏮: never reshuffles
 function prev() {
   if (!cur) return;
   if (audio.currentTime > 3 || !history.length) { audio.currentTime = 0; updatePosition(); return; }
@@ -281,8 +333,22 @@ function toggle() {
 }
 
 /* ---------- Actions from the list ---------- */
-function playFromQueue(j) { const id = queue.splice(j, 1)[0]; play({ id, up: false }); }
-function playFromUp(j) { const { id } = upNext.splice(j, 1)[0]; play({ id, up: true }); }
+// Tapping a song in the next 10 leaves the other 9 alone (the song above slides down to fill the gap).
+// Tapping a song further up plays it and draws a fresh 10.
+function playFromQueue(j) {
+  const fresh = shuffle && !inWindow(j);
+  const id = queue.splice(j, 1)[0];
+  retireCurrent();
+  setCurrent({ id, up: false }, true);
+  if (fresh) redraw();
+  render();
+}
+function playFromUp(j) {                  // no reshuffle
+  const { id } = upNext.splice(j, 1)[0];
+  retireCurrent();
+  setCurrent({ id, up: true }, true);
+  render();
+}
 function addUp(id) { upNext.push({ key: nextKey++, id }); render(); }
 function upToFront(j) { upNext.unshift(upNext.splice(j, 1)[0]); render(); }
 function removeUp(j) { upNext.splice(j, 1); render(); }
@@ -382,15 +448,23 @@ function render() {
 
   // top → bottom: far end of queue … next in queue, then Up next (last added … first).
   // The playing song isn't listed — it's shown in the player bar.
+  let shown = 0;
   for (let j = queue.length - 1; j >= 0; j--) {
     const id = queue[j];
+    if (!visible(id)) continue;             // filtered out — still in the queue, just hidden
+    shown++;
     list.appendChild(row(song(id).title, '', () => playFromQueue(j), [btn('＋', 'plus', () => addUp(id))], id));
   }
   for (let j = upNext.length - 1; j >= 0; j--) {
     list.appendChild(row(song(upNext[j].id).title, 'up', () => playFromUp(j), [
       btn('Play next', '', () => upToFront(j)),
-      btn('Remove', '', () => removeUp(j)),
+      btn('−', 'minus', () => removeUp(j)),
     ]));
+  }
+  if (filter.size && !shown) {
+    const l = document.createElement('div'); l.className = 'label';
+    l.textContent = 'No other songs by these artists';
+    list.insertBefore(l, list.firstChild);
   }
 
   list.scrollTop = first ? list.scrollHeight : list.scrollHeight - fromBottom;
@@ -412,9 +486,44 @@ $('q').oninput = () => { render(); list.scrollTop = 0; };
 $('shuffle').onclick = () => {
   shuffle = !shuffle;
   $('shuffle').classList.toggle('on', shuffle);
-  if (shuffle) reshuffle();
+  if (shuffle) reshuffleAll();
   render();
 };
+
+/* ---------- Artist filter ---------- */
+$('filterBtn').onclick = () => {
+  filtering = !filtering;
+  document.body.classList.toggle('filtering', filtering);
+  if (filtering) renderChips();
+};
+function filterChanged() {
+  $('filterBtn').classList.toggle('on', filter.size > 0);
+  if (shuffle) reshuffleAll();
+  renderChips();
+  render();
+  list.scrollTop = list.scrollHeight;       // jump to the bottom, where the next songs are
+}
+function renderChips() {
+  const counts = new Map();
+  library.forEach(s => counts.set(s.artist, (counts.get(s.artist) || 0) + 1));
+  const box = $('chips');
+  box.innerHTML = '';
+  if (!counts.size) { box.innerHTML = '<span class="label">Add music first</span>'; return; }
+  [...counts.keys()].sort((a, b) => a.localeCompare(b, 'ja')).forEach(a => {
+    const c = document.createElement('button');
+    c.className = 'chip' + (filter.has(a) ? ' on' : '');
+    c.textContent = a;
+    const n = document.createElement('small'); n.textContent = counts.get(a); c.appendChild(n);
+    c.onclick = () => { filter.has(a) ? filter.delete(a) : filter.add(a); filterChanged(); };
+    box.appendChild(c);
+  });
+  if (filter.size) {
+    const c = document.createElement('button');
+    c.className = 'chip clear'; c.textContent = 'Clear';
+    c.onclick = () => { filter.clear(); filterChanged(); };
+    box.appendChild(c);
+  }
+}
 
 /* ---------- Player bar ---------- */
 audio.onended = next;

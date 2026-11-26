@@ -14,6 +14,8 @@
     --line: rgba(0,0,0,.08); --accent: #1db954; --accent-ink: #ffffff;
     --track: rgba(0,0,0,.10); --row-active: rgba(29,185,84,.14);
     --upnext: rgba(29,185,84,.06); --pill: #e6ebe6;
+    --glass: rgba(255,255,255,.45); --vol-fill: #5f665f;
+    --vol-icon-on: #ffffff; --vol-icon-off: rgba(0,0,0,.42);
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -21,6 +23,8 @@
       --line: rgba(255,255,255,.08); --accent: #1ed760; --accent-ink: #0b130d;
       --track: rgba(255,255,255,.14); --row-active: rgba(30,215,96,.16);
       --upnext: rgba(30,215,96,.07); --pill: #2a2f2a;
+      --glass: rgba(72,76,72,.45); --vol-fill: #f7f7f7;
+      --vol-icon-on: #4fb6e6; --vol-icon-off: rgba(255,255,255,.7);
     }
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -38,16 +42,18 @@
     -webkit-mask-image: linear-gradient(to top, #000 0%, #000 48%, rgba(0,0,0,.5) 93%, transparent 100%);
             mask-image: linear-gradient(to top, #000 0%, #000 48%, rgba(0,0,0,.5) 93%, transparent 100%); }
   body.searching .list { -webkit-mask-image: none; mask-image: none; }
-  .row { position: relative; display: flex; align-items: center; min-height: 52px; padding: 0 14px 0 18px;
+  /* right padding leaves a lane for the volume slider */
+  .row { position: relative; display: flex; align-items: center; min-height: 52px; padding: 0 76px 0 18px;
     border-bottom: 1px solid var(--line); cursor: pointer; }
   .row:active { background: var(--line); }
   .row .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .row.current { background: var(--row-active); color: var(--accent); font-weight: 600; }
   .row.up { background: var(--upnext); }
   .label { padding: 10px 18px 4px; font-size: 12px; color: var(--muted); }
-  /* row buttons float over the END of the title */
-  .acts { position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+  /* row buttons float over the END of the title, left of the volume lane */
+  .acts { position: absolute; right: 76px; top: 50%; transform: translateY(-50%);
     display: flex; gap: 6px; }
+  body.searching .row { padding-right: 14px; }
+  body.searching .acts { right: 10px; }
   .act { height: 36px; min-width: 40px; padding: 0 12px; border-radius: 18px; border: 0;
     background: var(--pill); color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer;
     box-shadow: -10px 0 12px -2px var(--bg); }
@@ -75,6 +81,22 @@
     box-shadow: 0 4px 14px rgba(0,0,0,.18); outline: none; -webkit-user-select: text; user-select: text; }
   #file { display: none; }
 
+  /* ---------- Volume (Control Center style) ---------- */
+  .vol { position: absolute; top: 74px; right: 14px; z-index: 3; width: 52px; height: 150px;
+    border-radius: 26px; overflow: hidden; touch-action: none; cursor: grab;
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5);
+    box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+  body.searching .vol { display: none; }
+  .vfill { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; overflow: hidden;
+    background: var(--vol-fill); }
+  .vico { position: absolute; bottom: 14px; left: 50%; width: 26px; height: 26px; margin-left: -13px;
+    pointer-events: none; }
+  .vico.off { color: var(--vol-icon-off); }
+  .vico.on  { color: var(--vol-icon-on); }
+  .vico .spk { fill: currentColor; stroke: none; }
+  .vico .wv  { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+
   /* ---------- Player bar ---------- */
   .bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px;
     padding: 8px 14px; background: var(--surface); border-top: 1px solid var(--line); cursor: pointer; }
@@ -88,15 +110,22 @@
   .play svg { width: 28px; height: 28px; }
   .btn:active { transform: scale(.93); }
 
-  /* ---------- Scrubber ---------- */
-  .scrub { background: var(--surface); padding: 2px 0 calc(8px + env(safe-area-inset-bottom)); }
-  .times { display: flex; justify-content: space-between; padding: 0 14px 4px;
-    font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .track { position: relative; height: 15px; background: var(--track); touch-action: none; cursor: pointer; }
+  /* ---------- Scrubber: the whole bottom strip ---------- */
+  .scrub { position: relative; height: calc(45px + env(safe-area-inset-bottom));
+    background: var(--surface); touch-action: none; cursor: pointer; overflow: hidden; }
+  .scrub::before { content: ''; position: absolute; inset: 0; background: var(--track); }
   .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--accent); }
+  .shade { position: absolute; top: 0; bottom: 0; width: 96px; pointer-events: none; }
+  .shade.l { left: 0;  background: linear-gradient(to right, rgba(0,0,0,.62) 0, rgba(0,0,0,.5) 44px, transparent 100%); }
+  .shade.r { right: 0; background: linear-gradient(to left,  rgba(0,0,0,.62) 0, rgba(0,0,0,.5) 44px, transparent 100%); }
+  .t { position: absolute; top: 0; height: 45px; line-height: 45px; font-size: 13px; font-weight: 600;
+    color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.35); pointer-events: none; }
+  .t.l { left: 14px; }
+  .t.r { right: 14px; }
 
   @media (orientation: landscape) and (max-height: 500px) {
-    .row { min-height: 44px; }
+    .row { min-height: 44px; padding-right: 70px; }
+    .acts { right: 70px; }
     .bar { padding: 4px 14px; }
     .btn { width: 42px; height: 42px; }
     .play { width: 50px; height: 50px; }
@@ -105,6 +134,10 @@
     .fab, .search input { width: 46px; height: 46px; }
     .search input { width: 100%; }
     .search { right: 70px; }
+    .vol { top: 60px; width: 46px; height: 100px; border-radius: 23px; }
+    .vico { bottom: 10px; }
+    .scrub { height: calc(36px + env(safe-area-inset-bottom)); }
+    .t { height: 36px; line-height: 36px; }
   }
 </style>
 </head>
@@ -122,6 +155,10 @@
       <svg viewBox="0 0 24 24" id="searchIcon"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     </button>
     <button class="fab add" id="add" aria-label="Add music">＋</button>
+  </div>
+  <div class="vol" id="vol" role="slider" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+    <svg class="vico off" id="vicoOff" viewBox="0 0 26 26"></svg>
+    <div class="vfill" id="vfill"><svg class="vico on" id="vicoOn" viewBox="0 0 26 26"></svg></div>
   </div>
   <input type="file" id="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac" multiple>
 </section>
@@ -142,9 +179,10 @@
   <div></div>
 </section>
 
-<section class="scrub">
-  <div class="times"><span id="elapsed">0:00</span><span id="remaining">-0:00</span></div>
-  <div class="track" id="track"><div class="fill" id="fill"></div></div>
+<section class="scrub" id="track">
+  <div class="fill" id="fill"></div>
+  <div class="shade l"></div><div class="shade r"></div>
+  <span class="t l" id="elapsed">0:00</span><span class="t r" id="remaining">-0:00</span>
 </section>
 
 <audio id="audio" preload="auto" playsinline></audio>
@@ -166,7 +204,7 @@ const CLOSE_ICON = '<path d="M6 6l12 12M18 6 6 18"/>';
 const library = new Map();
 let cur = null, upNext = [], queue = [], history = [];
 let nextId = 1, nextKey = 1;
-let shuffle = false, picked = false, searching = false, dragging = false;
+let shuffle = false, searching = false, dragging = false;
 
 const song = id => library.get(id);
 
@@ -183,37 +221,56 @@ $('file').onchange = e => {
   });
   if (!cur) { setCurrent({ id: ids.shift(), up: false }, false); }
   queue.push(...ids);                       // new songs go to the far end (top of the list)
+  if (shuffle) reshuffle();
   render();
 };
 
 /* ---------- Playback core ---------- */
 function setCurrent(c, autoplay) {
   cur = c;
-  picked = false;
   const s = song(c.id);
   audio.src = s.url;
   $('title').textContent = s.title;
-  if (autoplay) audio.play().catch(() => {});
+  if (autoplay) { resumeCtx(); audio.play().catch(() => {}); }
   updateSession();
 }
-// The song that was playing is done: remember it, and cycle it to the end of the queue
+// The song that was playing is done: remember it, and cycle it to the end of the queue.
+// Returns the id that went to the end (or null for an Up next copy).
 function retireCurrent() {
-  if (!cur) return;
+  if (!cur) return null;
   history.push(cur);
-  if (!cur.up) queue.push(cur.id);
+  if (!cur.up) { queue.push(cur.id); return cur.id; }
+  return null;
 }
-function play(c) { retireCurrent(); setCurrent(c, true); render(); }
+
+// Randomize: shuffle the whole queue, but keep the song that just finished at the very end
+function reshuffle(keepLast = null) {
+  const tail = (keepLast != null && queue[queue.length - 1] === keepLast) ? [queue.pop()] : [];
+  for (let i = queue.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [queue[i], queue[j]] = [queue[j], queue[i]];
+  }
+  queue.push(...tail);
+}
+
+function play(c) {
+  const last = retireCurrent();
+  if (shuffle) reshuffle(last);
+  setCurrent(c, true);
+  render();
+}
 
 function next() {
   if (!cur) return;
-  retireCurrent();
+  const last = retireCurrent();
+  if (shuffle) reshuffle(last);
   if (upNext.length) setCurrent({ id: upNext.shift().id, up: true }, true);
   else if (queue.length) setCurrent({ id: queue.shift(), up: false }, true);
   render();
 }
 function prev() {
   if (!cur) return;
-  if (audio.currentTime > 3 || !history.length) { audio.currentTime = 0; return; }
+  if (audio.currentTime > 3 || !history.length) { audio.currentTime = 0; updatePosition(); return; }
   const h = history.pop();
   // put the current song back where it was waiting
   if (cur.up) upNext.unshift({ key: nextKey++, id: cur.id }); else queue.unshift(cur.id);
@@ -222,14 +279,9 @@ function prev() {
   setCurrent(h, true);
   render();
 }
-function toggle() { if (cur) audio.paused ? audio.play().catch(() => {}) : audio.pause(); }
-
-// Randomize: when Up next is empty, pick the next song in advance and move it to the "next" spot
-function prepNext() {
-  if (!shuffle || picked || upNext.length || queue.length < 2) return;
-  const j = Math.floor(Math.random() * queue.length);
-  queue.unshift(queue.splice(j, 1)[0]);
-  picked = true;
+function toggle() {
+  if (!cur) return;
+  if (audio.paused) { resumeCtx(); audio.play().catch(() => {}); } else audio.pause();
 }
 
 /* ---------- Actions from the list ---------- */
@@ -241,7 +293,7 @@ function removeUp(j) { upNext.splice(j, 1); render(); }
 function playById(id) {                   // ▶ in search
   const j = queue.indexOf(id);
   if (j > -1) return playFromQueue(j);
-  if (cur && cur.id === id) { audio.currentTime = 0; audio.play().catch(() => {}); }
+  if (cur && cur.id === id) { audio.currentTime = 0; resumeCtx(); audio.play().catch(() => {}); }
 }
 
 /* ---------- Rendering ---------- */
@@ -262,7 +314,6 @@ function row(title, cls, onTap, buttons) {
 }
 
 function render() {
-  prepNext();
   const fromBottom = list.scrollHeight - list.scrollTop;   // keep the user's scroll spot
   const first = list.children.length === 0;
   list.innerHTML = '';
@@ -279,7 +330,8 @@ function render() {
     return;
   }
 
-  // top → bottom: far end of queue … next in queue, Up next (last added … first), playing song
+  // top → bottom: far end of queue … next in queue, then Up next (last added … first).
+  // The playing song isn't listed — it's shown in the player bar.
   for (let j = queue.length - 1; j >= 0; j--) {
     const id = queue[j];
     list.appendChild(row(song(id).title, '', () => playFromQueue(j), [btn('＋', 'plus', () => addUp(id))]));
@@ -290,7 +342,6 @@ function render() {
       btn('Remove', '', () => removeUp(j)),
     ]));
   }
-  if (cur) list.appendChild(row(song(cur.id).title, 'current', null, []));
 
   list.scrollTop = first ? list.scrollHeight : list.scrollHeight - fromBottom;
 }
@@ -311,13 +362,66 @@ $('q').oninput = () => { render(); list.scrollTop = 0; };
 $('shuffle').onclick = () => {
   shuffle = !shuffle;
   $('shuffle').classList.toggle('on', shuffle);
-  picked = false;
+  if (shuffle) reshuffle();
   render();
 };
 
+/* ---------- Volume ----------
+   iPhone Safari ignores audio.volume, so the only way to turn a page down is to route
+   the sound through Web Audio (a gain "knob"). To keep normal playback safe, that routing
+   only switches on the first time the volume slider is touched.                        */
+let ctx = null, gain = null, vol = 1;
+function enableGain() {
+  if (ctx) { resumeCtx(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  try {
+    ctx = new AC();
+    gain = ctx.createGain();
+    gain.gain.value = vol;
+    ctx.createMediaElementSource(audio).connect(gain);
+    gain.connect(ctx.destination);
+    resumeCtx();
+  } catch (e) { ctx = null; gain = null; }
+}
+function resumeCtx() { if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeCtx(); });
+
+function volIcon(v) {
+  const spk = '<path class="spk" d="M3 10h4l6-5v16l-6-5H3z"/>';
+  if (v <= 0.001) return spk + '<path class="wv" d="M17 10l5 6M22 10l-5 6"/>';
+  let w = '<path class="wv" d="M16.5 10a4 4 0 0 1 0 6"/>';
+  if (v > 0.5) w += '<path class="wv" d="M19.5 7a8 8 0 0 1 0 12"/>';
+  return spk + w;
+}
+function setVol(v) {
+  vol = Math.min(1, Math.max(0, v));
+  $('vfill').style.height = (vol * 100) + '%';
+  const ico = volIcon(vol);
+  $('vicoOff').innerHTML = ico; $('vicoOn').innerHTML = ico;
+  $('vol').setAttribute('aria-valuenow', Math.round(vol * 100));
+  if (gain) gain.gain.setTargetAtTime(vol, ctx.currentTime, 0.015);
+}
+setVol(1);
+
+const volEl = $('vol');
+let vStartY = 0, vStartVol = 1, vDrag = false;
+volEl.addEventListener('pointerdown', e => {
+  enableGain();
+  vDrag = true; vStartY = e.clientY; vStartVol = vol;
+  volEl.setPointerCapture(e.pointerId);
+});
+volEl.addEventListener('pointermove', e => {
+  if (!vDrag) return;
+  setVol(vStartVol + (vStartY - e.clientY) / volEl.clientHeight);   // drag like Control Center
+});
+volEl.addEventListener('pointerup', () => { vDrag = false; });
+volEl.addEventListener('pointercancel', () => { vDrag = false; });
+
 /* ---------- Player bar ---------- */
 audio.onended = next;
-audio.onplay = audio.onpause = setIcon;
+audio.onplay = () => { resumeCtx(); setIcon(); };
+audio.onpause = setIcon;
 function setIcon() {
   $('playIcon').innerHTML = audio.paused ? PLAY : PAUSE;
   $('play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
@@ -327,7 +431,7 @@ $('bar').onclick = toggle;                  // whole bar = play/pause
 $('prev').onclick = e => { e.stopPropagation(); prev(); };
 $('next').onclick = e => { e.stopPropagation(); next(); };
 
-/* ---------- Scrubber ---------- */
+/* ---------- Scrubber (whole bottom strip) ---------- */
 const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function paint(t) {
   const d = audio.duration || 0;
@@ -345,7 +449,10 @@ track.addEventListener('pointerdown', e => {
   dragging = true; track.setPointerCapture(e.pointerId); paint(ratio(e) * audio.duration);
 });
 track.addEventListener('pointermove', e => { if (dragging) paint(ratio(e) * audio.duration); });
-track.addEventListener('pointerup', e => { if (!dragging) return; dragging = false; audio.currentTime = ratio(e) * audio.duration; });
+track.addEventListener('pointerup', e => {
+  if (!dragging) return; dragging = false;
+  audio.currentTime = ratio(e) * audio.duration; updatePosition();
+});
 track.addEventListener('pointercancel', () => { dragging = false; });
 
 /* ---------- Lock-screen controls ---------- */
@@ -359,11 +466,14 @@ function updatePosition() {
 }
 if ('mediaSession' in navigator) {
   const ms = navigator.mediaSession, set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) {} };
-  set('play', () => audio.play());
+  // Clearing the seek handlers makes iOS show ⏮ / ⏭ instead of "10 seconds" buttons
+  set('seekbackward', null);
+  set('seekforward', null);
+  set('play', () => { resumeCtx(); audio.play().catch(() => {}); });
   set('pause', () => audio.pause());
-  set('previoustrack', prev);
+  set('previoustrack', prev);               // start of song, or previous song if < 3s in
   set('nexttrack', next);
-  set('seekto', d => { audio.currentTime = d.seekTime; });
+  set('seekto', d => { audio.currentTime = d.seekTime; updatePosition(); });
 }
 
 render();

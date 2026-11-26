@@ -40,14 +40,17 @@
     -webkit-mask-image: linear-gradient(to top, #000 0%, #000 48%, rgba(0,0,0,.5) 93%, transparent 100%);
             mask-image: linear-gradient(to top, #000 0%, #000 48%, rgba(0,0,0,.5) 93%, transparent 100%); }
   body.searching .list { -webkit-mask-image: none; mask-image: none; }
-  .row { position: relative; display: flex; align-items: center; min-height: 52px; padding: 0 134px 0 18px;
-    border-bottom: 1px solid var(--line); cursor: pointer; }
+  .row { position: relative; display: flex; align-items: center; min-height: 52px; padding: 0 14px 0 18px;
+    border-bottom: 1px solid var(--line); cursor: pointer; touch-action: pan-y; }
+  /* green tint that follows a swipe */
+  .row::after { content: ''; position: absolute; inset: 0; background: var(--accent); pointer-events: none;
+    opacity: var(--g, 0); transition: opacity var(--gt, 0s) ease; }
   .row:active { background: var(--line); }
   .row .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .row.up { background: var(--upnext); }
   .label { padding: 10px 18px 4px; font-size: 12px; color: var(--muted); }
   /* row buttons float over the END of the title */
-  .acts { position: absolute; right: 134px; top: 50%; transform: translateY(-50%);
+  .acts { position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
     display: flex; gap: 6px; }
   .act { height: 36px; min-width: 40px; padding: 0 12px; border-radius: 18px; border: 0;
     background: var(--pill); color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer;
@@ -79,7 +82,7 @@
   body.searching .acts { right: 10px; }
 
   /* ---------- Big play/pause pad ---------- */
-  .pad { position: absolute; top: 74px; right: 14px; z-index: 3; width: 110px; height: max(150px, calc(50dvh - 74px - env(safe-area-inset-top)));
+  .pad { display: none; position: absolute; top: 74px; right: 14px; z-index: 3; width: 110px; height: max(150px, calc(50dvh - 74px - env(safe-area-inset-top)));
     border-radius: 26px; cursor: pointer; color: var(--text);
     background: var(--glass);
     -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5);
@@ -125,9 +128,10 @@
     .bar { min-height: 52px; }
     .btn { width: 40px; height: 40px; }
     .row { padding-right: 180px; } .acts { right: 180px; }
-    .pad { top: 60px; bottom: 10px; width: 156px; height: auto; border-radius: 24px; }
-    .pad > svg { top: calc((100% - 50px) / 2 - 20px); width: 40px; height: 40px; margin-left: -20px; }
-    .mini { width: 34px; height: 34px; bottom: 8px; }
+    .pad { display: block; top: 60px; bottom: 10px; width: 156px; height: auto; border-radius: 24px; }
+    .pad > svg { top: calc((100% - 67px) / 2 - 20px); width: 40px; height: 40px; margin-left: -20px; }
+    .mini { width: 51px; height: 51px; bottom: 8px; }
+    .mini svg { width: 27px; height: 27px; }
     .mini.l { left: 8px; } .mini.r { right: 8px; }
     .list { padding-top: 62px; }
     .float, .search { top: 6px; }
@@ -295,14 +299,67 @@ function btn(label, cls, fn) {
   b.onclick = e => { e.stopPropagation(); fn(); };
   return b;
 }
-function row(title, cls, onTap, buttons) {
+function row(title, cls, onTap, buttons, swipeId = null) {
   const r = document.createElement('div');
   r.className = 'row ' + cls;
   const n = document.createElement('span'); n.className = 'name'; n.textContent = title;
   r.appendChild(n);
   if (buttons.length) { const a = document.createElement('div'); a.className = 'acts'; buttons.forEach(b => a.appendChild(b)); r.appendChild(a); }
-  if (onTap) r.onclick = onTap;
+  if (onTap) r.onclick = () => { if (!r.dataset.swiped) onTap(); };
+  if (swipeId != null) {
+    swipeable(r, swipeId);
+    if (swipeId === flashId) {              // just added by a swipe: fade the green out over ~1s
+      r.style.setProperty('--g', .55);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        r.style.setProperty('--gt', '1s'); r.style.setProperty('--g', 0);
+      }));
+    }
+  }
   return r;
+}
+
+/* ---------- Swipe a song left or right to add it to Up next ---------- */
+let flashId = null;
+function swipeable(r, id) {
+  let x0 = 0, y0 = 0, dx = 0, mode = null, pid = null, lastX = 0, lastT = 0, v = 0;
+  const limit = () => r.offsetWidth / 3;
+  const back = () => {
+    r.style.transition = 'transform .2s ease'; r.style.setProperty('--gt', '.2s');
+    r.style.transform = ''; r.style.setProperty('--g', 0);
+  };
+  r.addEventListener('pointerdown', e => {
+    if (e.button > 0 || e.target.closest('.act')) return;
+    x0 = lastX = e.clientX; y0 = e.clientY; lastT = e.timeStamp; dx = 0; v = 0;
+    mode = '?'; pid = e.pointerId;
+    r.style.transition = 'none'; r.style.setProperty('--gt', '0s');
+  });
+  r.addEventListener('pointermove', e => {
+    if (!mode || e.pointerId !== pid) return;
+    const mx = e.clientX - x0, my = e.clientY - y0;
+    if (mode === '?') {                     // decide: sideways swipe, or a normal scroll?
+      if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+      if (Math.abs(my) >= Math.abs(mx)) { mode = null; return; }
+      mode = 'x'; r.dataset.swiped = '1';
+      try { r.setPointerCapture(pid); } catch (_) {}
+    }
+    const dt = e.timeStamp - lastT;
+    if (dt > 0) v = (e.clientX - lastX) / dt;
+    lastX = e.clientX; lastT = e.timeStamp; dx = mx;
+    r.style.transform = `translateX(${dx}px)`;
+    r.style.setProperty('--g', Math.min(1, Math.abs(dx) / limit()) * .55);
+  });
+  const end = e => {
+    if (mode !== 'x' || e.pointerId !== pid) { mode = null; return; }
+    mode = null;
+    setTimeout(() => { delete r.dataset.swiped; }, 350);
+    const flick = Math.abs(v) > .6 && Math.abs(dx) > 30 && Math.sign(v) === Math.sign(dx);
+    if (e.type !== 'pointerup' || !(Math.abs(dx) >= limit() || flick)) return back();
+    r.style.transition = 'transform .2s ease'; r.style.transform = '';   // slot back, still green
+    r.style.setProperty('--g', .55);
+    setTimeout(() => { flashId = id; addUp(id); flashId = null; }, 200);
+  };
+  r.addEventListener('pointerup', end);
+  r.addEventListener('pointercancel', end);
 }
 
 function render() {
@@ -319,7 +376,7 @@ function render() {
     hits.forEach(s => list.appendChild(row(s.title, '', null, [
       btn('＋', 'plus', () => addUp(s.id)),
       btn('▶', 'go', () => playById(s.id)),
-    ])));
+    ], s.id)));
     return;
   }
 
@@ -327,7 +384,7 @@ function render() {
   // The playing song isn't listed — it's shown in the player bar.
   for (let j = queue.length - 1; j >= 0; j--) {
     const id = queue[j];
-    list.appendChild(row(song(id).title, '', () => playFromQueue(j), [btn('＋', 'plus', () => addUp(id))]));
+    list.appendChild(row(song(id).title, '', () => playFromQueue(j), [btn('＋', 'plus', () => addUp(id))], id));
   }
   for (let j = upNext.length - 1; j >= 0; j--) {
     list.appendChild(row(song(upNext[j].id).title, 'up', () => playFromUp(j), [

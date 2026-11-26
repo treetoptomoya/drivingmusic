@@ -12,13 +12,15 @@
   :root {
     --bg: #f4f6f4; --surface: #ffffff; --text: #141714; --muted: #6b736b;
     --line: rgba(0,0,0,.08); --accent: #1db954; --accent-ink: #ffffff;
-    --track: rgba(0,0,0,.10); --row-active: rgba(29,185,84,.12);
+    --track: rgba(0,0,0,.10); --row-active: rgba(29,185,84,.14);
+    --upnext: rgba(29,185,84,.06); --pill: #e6ebe6;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #111311; --surface: #1b1e1b; --text: #eef1ee; --muted: #8f978f;
       --line: rgba(255,255,255,.08); --accent: #1ed760; --accent-ink: #0b130d;
-      --track: rgba(255,255,255,.14); --row-active: rgba(30,215,96,.14);
+      --track: rgba(255,255,255,.14); --row-active: rgba(30,215,96,.16);
+      --upnext: rgba(30,215,96,.07); --pill: #2a2f2a;
     }
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -27,25 +29,50 @@
     -webkit-user-select: none; user-select: none; overscroll-behavior: none; }
   body { display: flex; flex-direction: column; height: 100dvh;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  button { font: inherit; }
 
   /* ---------- Queue ---------- */
   .queue { position: relative; flex: 1; min-height: 0; }
   .list { position: absolute; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
-    padding: 56px 0 6px;
+    padding: 70px 0 6px;
     -webkit-mask-image: linear-gradient(to top, #000 0%, #000 48%, rgba(0,0,0,.5) 93%, transparent 100%);
             mask-image: linear-gradient(to top, #000 0%, #000 48%, rgba(0,0,0,.5) 93%, transparent 100%); }
-  .row { display: flex; align-items: center; min-height: 52px; padding: 0 76px 0 18px;
+  body.searching .list { -webkit-mask-image: none; mask-image: none; }
+  .row { position: relative; display: flex; align-items: center; min-height: 52px; padding: 0 14px 0 18px;
     border-bottom: 1px solid var(--line); cursor: pointer; }
   .row:active { background: var(--line); }
-  .row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .row .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .row.current { background: var(--row-active); color: var(--accent); font-weight: 600; }
+  .row.up { background: var(--upnext); }
+  .label { padding: 10px 18px 4px; font-size: 12px; color: var(--muted); }
+  /* row buttons float over the END of the title */
+  .acts { position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+    display: flex; gap: 6px; }
+  .act { height: 36px; min-width: 40px; padding: 0 12px; border-radius: 18px; border: 0;
+    background: var(--pill); color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer;
+    box-shadow: -10px 0 12px -2px var(--bg); }
+  .act.plus { font-size: 20px; padding: 0; width: 40px; }
+  .act.go { background: var(--accent); color: var(--accent-ink); padding: 0; width: 40px; }
+  .act:active { transform: scale(.93); }
   .empty { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center;
     padding-bottom: 28px; color: var(--muted); font-size: 15px; pointer-events: none; }
-  .add { position: absolute; top: 10px; right: 14px; z-index: 2; width: 52px; height: 52px;
-    border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink);
-    font-size: 30px; line-height: 1; display: grid; place-items: center;
-    box-shadow: 0 4px 14px rgba(0,0,0,.25); cursor: pointer; }
-  .add:active { transform: scale(.94); }
+
+  /* ---------- Floating buttons + search ---------- */
+  .float { position: absolute; top: 10px; right: 14px; z-index: 3; display: flex; gap: 10px; }
+  .fab { width: 52px; height: 52px; border-radius: 50%; border: 0; display: grid; place-items: center;
+    background: var(--surface); color: var(--text); box-shadow: 0 4px 14px rgba(0,0,0,.22);
+    cursor: pointer; padding: 0; }
+  .fab svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.2;
+    stroke-linecap: round; stroke-linejoin: round; }
+  .fab.add { background: var(--accent); color: var(--accent-ink); font-size: 30px; line-height: 1; }
+  .fab.on { background: var(--accent); color: var(--accent-ink); }
+  .fab:active { transform: scale(.94); }
+  body.searching #shuffle, body.searching #add { display: none; }
+  .search { display: none; position: absolute; top: 10px; left: 14px; right: 76px; z-index: 3; }
+  body.searching .search { display: block; }
+  .search input { width: 100%; height: 52px; border-radius: 26px; border: 0; padding: 0 18px;
+    background: var(--surface); color: var(--text); font-size: 17px;
+    box-shadow: 0 4px 14px rgba(0,0,0,.18); outline: none; -webkit-user-select: text; user-select: text; }
   #file { display: none; }
 
   /* ---------- Player bar ---------- */
@@ -73,8 +100,11 @@
     .bar { padding: 4px 14px; }
     .btn { width: 42px; height: 42px; }
     .play { width: 50px; height: 50px; }
-    .list { padding-top: 50px; }
-    .add { top: 6px; width: 46px; height: 46px; }
+    .list { padding-top: 62px; }
+    .float, .search { top: 6px; }
+    .fab, .search input { width: 46px; height: 46px; }
+    .search input { width: 100%; }
+    .search { right: 70px; }
   }
 </style>
 </head>
@@ -83,7 +113,16 @@
 <section class="queue">
   <div class="list" id="list"></div>
   <div class="empty" id="empty">Tap ＋ to add music</div>
-  <button class="add" id="add" aria-label="Add music">＋</button>
+  <div class="search"><input id="q" type="search" placeholder="Search songs" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+  <div class="float">
+    <button class="fab" id="shuffle" aria-label="Randomize">
+      <svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+    </button>
+    <button class="fab" id="searchBtn" aria-label="Search">
+      <svg viewBox="0 0 24 24" id="searchIcon"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    </button>
+    <button class="fab add" id="add" aria-label="Add music">＋</button>
+  </div>
   <input type="file" id="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac" multiple>
 </section>
 
@@ -115,73 +154,176 @@ const $ = id => document.getElementById(id);
 const audio = $('audio'), list = $('list');
 const PLAY = '<path d="M8 5v14l11-7z"/>';
 const PAUSE = '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
+const SEARCH_ICON = '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>';
+const CLOSE_ICON = '<path d="M6 6l12 12M18 6 6 18"/>';
 
-let queue = [];      // { title, url }
-let current = -1;    // index of playing song
-let dragging = false;
+/* ---------- State ----------
+   library : every song added this session  { id, title, url }
+   cur     : playing song  { id, up }  (up = it's an Up next copy)
+   upNext  : copies waiting to play first   [{ key, id }]  (index 0 plays first)
+   queue   : the cycling queue of song ids  (index 0 plays next)
+   history : songs already heard, for ⏮      [{ id, up }]                     */
+const library = new Map();
+let cur = null, upNext = [], queue = [], history = [];
+let nextId = 1, nextKey = 1;
+let shuffle = false, picked = false, searching = false, dragging = false;
+
+const song = id => library.get(id);
 
 /* ---------- Adding files ---------- */
 $('add').onclick = () => $('file').click();
 $('file').onchange = e => {
   const files = [...e.target.files];
-  if (!files.length) return;
-  files.forEach(f => queue.push({ title: f.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(f) }));
   e.target.value = '';
-  if (current === -1) load(0, false);
+  if (!files.length) return;
+  const ids = files.map(f => {
+    const id = nextId++;
+    library.set(id, { id, title: f.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(f) });
+    return id;
+  });
+  if (!cur) { setCurrent({ id: ids.shift(), up: false }, false); }
+  queue.push(...ids);                       // new songs go to the far end (top of the list)
   render();
 };
 
-/* ---------- Queue rendering (playing at bottom, next above it) ---------- */
+/* ---------- Playback core ---------- */
+function setCurrent(c, autoplay) {
+  cur = c;
+  picked = false;
+  const s = song(c.id);
+  audio.src = s.url;
+  $('title').textContent = s.title;
+  if (autoplay) audio.play().catch(() => {});
+  updateSession();
+}
+// The song that was playing is done: remember it, and cycle it to the end of the queue
+function retireCurrent() {
+  if (!cur) return;
+  history.push(cur);
+  if (!cur.up) queue.push(cur.id);
+}
+function play(c) { retireCurrent(); setCurrent(c, true); render(); }
+
+function next() {
+  if (!cur) return;
+  retireCurrent();
+  if (upNext.length) setCurrent({ id: upNext.shift().id, up: true }, true);
+  else if (queue.length) setCurrent({ id: queue.shift(), up: false }, true);
+  render();
+}
+function prev() {
+  if (!cur) return;
+  if (audio.currentTime > 3 || !history.length) { audio.currentTime = 0; return; }
+  const h = history.pop();
+  // put the current song back where it was waiting
+  if (cur.up) upNext.unshift({ key: nextKey++, id: cur.id }); else queue.unshift(cur.id);
+  // the previous song was cycled to the end of the queue — take it back out
+  if (!h.up) { const j = queue.lastIndexOf(h.id); if (j > -1) queue.splice(j, 1); }
+  setCurrent(h, true);
+  render();
+}
+function toggle() { if (cur) audio.paused ? audio.play().catch(() => {}) : audio.pause(); }
+
+// Randomize: when Up next is empty, pick the next song in advance and move it to the "next" spot
+function prepNext() {
+  if (!shuffle || picked || upNext.length || queue.length < 2) return;
+  const j = Math.floor(Math.random() * queue.length);
+  queue.unshift(queue.splice(j, 1)[0]);
+  picked = true;
+}
+
+/* ---------- Actions from the list ---------- */
+function playFromQueue(j) { const id = queue.splice(j, 1)[0]; play({ id, up: false }); }
+function playFromUp(j) { const { id } = upNext.splice(j, 1)[0]; play({ id, up: true }); }
+function addUp(id) { upNext.push({ key: nextKey++, id }); render(); }
+function upToFront(j) { upNext.unshift(upNext.splice(j, 1)[0]); render(); }
+function removeUp(j) { upNext.splice(j, 1); render(); }
+function playById(id) {                   // ▶ in search
+  const j = queue.indexOf(id);
+  if (j > -1) return playFromQueue(j);
+  if (cur && cur.id === id) { audio.currentTime = 0; audio.play().catch(() => {}); }
+}
+
+/* ---------- Rendering ---------- */
+function btn(label, cls, fn) {
+  const b = document.createElement('button');
+  b.className = 'act ' + cls; b.textContent = label;
+  b.onclick = e => { e.stopPropagation(); fn(); };
+  return b;
+}
+function row(title, cls, onTap, buttons) {
+  const r = document.createElement('div');
+  r.className = 'row ' + cls;
+  const n = document.createElement('span'); n.className = 'name'; n.textContent = title;
+  r.appendChild(n);
+  if (buttons.length) { const a = document.createElement('div'); a.className = 'acts'; buttons.forEach(b => a.appendChild(b)); r.appendChild(a); }
+  if (onTap) r.onclick = onTap;
+  return r;
+}
+
 function render() {
+  prepNext();
   const fromBottom = list.scrollHeight - list.scrollTop;   // keep the user's scroll spot
   const first = list.children.length === 0;
   list.innerHTML = '';
-  for (let i = queue.length - 1; i >= Math.max(current, 0); i--) {
-    const row = document.createElement('div');
-    row.className = 'row' + (i === current ? ' current' : '');
-    const s = document.createElement('span');
-    s.textContent = queue[i].title;
-    row.appendChild(s);
-    row.onclick = () => load(i, true);
-    list.appendChild(row);
+  $('empty').style.display = library.size ? 'none' : 'flex';
+
+  if (searching) {
+    const term = $('q').value.trim().toLowerCase();
+    const hits = [...library.values()].filter(s => s.title.toLowerCase().includes(term));
+    if (!hits.length && library.size) { const l = document.createElement('div'); l.className = 'label'; l.textContent = 'No matches'; list.appendChild(l); }
+    hits.forEach(s => list.appendChild(row(s.title, '', null, [
+      btn('＋', 'plus', () => addUp(s.id)),
+      btn('▶', 'go', () => playById(s.id)),
+    ])));
+    return;
   }
-  $('empty').style.display = queue.length ? 'none' : 'flex';
+
+  // top → bottom: far end of queue … next in queue, Up next (last added … first), playing song
+  for (let j = queue.length - 1; j >= 0; j--) {
+    const id = queue[j];
+    list.appendChild(row(song(id).title, '', () => playFromQueue(j), [btn('＋', 'plus', () => addUp(id))]));
+  }
+  for (let j = upNext.length - 1; j >= 0; j--) {
+    list.appendChild(row(song(upNext[j].id).title, 'up', () => playFromUp(j), [
+      btn('Play next', '', () => upToFront(j)),
+      btn('Remove', '', () => removeUp(j)),
+    ]));
+  }
+  if (cur) list.appendChild(row(song(cur.id).title, 'current', null, []));
+
   list.scrollTop = first ? list.scrollHeight : list.scrollHeight - fromBottom;
 }
 
-/* ---------- Playback ---------- */
-function load(i, autoplay) {
-  if (i < 0 || i >= queue.length) return;
-  current = i;
-  audio.src = queue[i].url;
-  $('title').textContent = queue[i].title;
-  if (autoplay) audio.play().catch(() => {});
-  updateSession();
+/* ---------- Search ---------- */
+$('searchBtn').onclick = () => {
+  searching = !searching;
+  document.body.classList.toggle('searching', searching);
+  $('searchIcon').innerHTML = searching ? CLOSE_ICON : SEARCH_ICON;
+  $('q').value = '';
+  list.innerHTML = '';                      // so the list re-opens scrolled to the bottom
   render();
-}
-function toggle() {
-  if (current === -1) return;
-  audio.paused ? audio.play().catch(() => {}) : audio.pause();
-}
-function next() { if (current < queue.length - 1) load(current + 1, true); }
-function prev() {
-  if (audio.currentTime > 3 || current <= 0) { audio.currentTime = 0; return; }
-  load(current - 1, true);
-}
-
-audio.onended = () => {
-  if (current < queue.length - 1) load(current + 1, true);
-  else setIcon();
+  if (searching) { list.scrollTop = 0; $('q').focus(); }
 };
+$('q').oninput = () => { render(); list.scrollTop = 0; };
+
+/* ---------- Randomize ---------- */
+$('shuffle').onclick = () => {
+  shuffle = !shuffle;
+  $('shuffle').classList.toggle('on', shuffle);
+  picked = false;
+  render();
+};
+
+/* ---------- Player bar ---------- */
+audio.onended = next;
 audio.onplay = audio.onpause = setIcon;
 function setIcon() {
   $('playIcon').innerHTML = audio.paused ? PLAY : PAUSE;
   $('play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
 }
-
-/* Whole bar = play/pause; skip buttons only skip */
-$('bar').onclick = toggle;
+$('bar').onclick = toggle;                  // whole bar = play/pause
 $('prev').onclick = e => { e.stopPropagation(); prev(); };
 $('next').onclick = e => { e.stopPropagation(); next(); };
 
@@ -203,17 +345,13 @@ track.addEventListener('pointerdown', e => {
   dragging = true; track.setPointerCapture(e.pointerId); paint(ratio(e) * audio.duration);
 });
 track.addEventListener('pointermove', e => { if (dragging) paint(ratio(e) * audio.duration); });
-const endDrag = e => {
-  if (!dragging) return;
-  dragging = false; audio.currentTime = ratio(e) * audio.duration;
-};
-track.addEventListener('pointerup', endDrag);
+track.addEventListener('pointerup', e => { if (!dragging) return; dragging = false; audio.currentTime = ratio(e) * audio.duration; });
 track.addEventListener('pointercancel', () => { dragging = false; });
 
 /* ---------- Lock-screen controls ---------- */
 function updateSession() {
-  if (!('mediaSession' in navigator) || current < 0) return;
-  navigator.mediaSession.metadata = new MediaMetadata({ title: queue[current].title });
+  if (!('mediaSession' in navigator) || !cur) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: song(cur.id).title });
 }
 function updatePosition() {
   if (!('mediaSession' in navigator) || !audio.duration || !navigator.mediaSession.setPositionState) return;

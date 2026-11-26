@@ -14,6 +14,7 @@
     --line: rgba(0,0,0,.08); --accent: #1db954; --accent-ink: #ffffff;
     --track: rgba(0,0,0,.10); --row-active: rgba(29,185,84,.14);
     --upnext: rgba(29,185,84,.06); --pill: #e6ebe6;
+    --glass: rgba(255,255,255,.45);
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -21,6 +22,7 @@
       --line: rgba(255,255,255,.08); --accent: #1ed760; --accent-ink: #0b130d;
       --track: rgba(255,255,255,.14); --row-active: rgba(30,215,96,.16);
       --upnext: rgba(30,215,96,.07); --pill: #2a2f2a;
+      --glass: rgba(72,76,72,.45);
     }
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -38,14 +40,14 @@
     -webkit-mask-image: linear-gradient(to top, #000 0%, #000 48%, rgba(0,0,0,.5) 93%, transparent 100%);
             mask-image: linear-gradient(to top, #000 0%, #000 48%, rgba(0,0,0,.5) 93%, transparent 100%); }
   body.searching .list { -webkit-mask-image: none; mask-image: none; }
-  .row { position: relative; display: flex; align-items: center; min-height: 52px; padding: 0 14px 0 18px;
+  .row { position: relative; display: flex; align-items: center; min-height: 52px; padding: 0 134px 0 18px;
     border-bottom: 1px solid var(--line); cursor: pointer; }
   .row:active { background: var(--line); }
   .row .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .row.up { background: var(--upnext); }
   .label { padding: 10px 18px 4px; font-size: 12px; color: var(--muted); }
   /* row buttons float over the END of the title */
-  .acts { position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+  .acts { position: absolute; right: 134px; top: 50%; transform: translateY(-50%);
     display: flex; gap: 6px; }
   .act { height: 36px; min-width: 40px; padding: 0 12px; border-radius: 18px; border: 0;
     background: var(--pill); color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer;
@@ -73,19 +75,36 @@
     background: var(--surface); color: var(--text); font-size: 17px;
     box-shadow: 0 4px 14px rgba(0,0,0,.18); outline: none; -webkit-user-select: text; user-select: text; }
   #file { display: none; }
+  body.searching .row { padding-right: 14px; }
+  body.searching .acts { right: 10px; }
+
+  /* ---------- Big play/pause pad ---------- */
+  .pad { position: absolute; top: 74px; right: 14px; z-index: 3; width: 110px; height: 150px;
+    border-radius: 26px; cursor: pointer; color: var(--text);
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5);
+    box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+  .pad:active { transform: scale(.97); }
+  body.searching .pad { display: none; }
+  .pad > svg { position: absolute; top: 30px; left: 50%; width: 44px; height: 44px; margin-left: -22px;
+    fill: currentColor; pointer-events: none; }
+  .mini { position: absolute; bottom: 10px; width: 40px; height: 40px; border-radius: 50%; border: 0;
+    padding: 0; display: grid; place-items: center; cursor: pointer;
+    background: var(--surface); color: var(--text); box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+  .mini svg { width: 18px; height: 18px; fill: currentColor; }
+  .mini.l { left: 10px; } .mini.r { right: 10px; }
+  .mini:active { transform: scale(.9); }
 
   /* ---------- Player bar ---------- */
-  .bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px;
+  .bar { display: flex; align-items: center; gap: 10px; min-height: 64px;
     padding: 8px 14px; background: var(--surface); border-top: 1px solid var(--line); cursor: pointer; }
-  .title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-    font-weight: 600; font-size: 15px; }
-  .controls { display: flex; align-items: center; gap: 10px; }
-  .btn { width: 48px; height: 48px; border-radius: 50%; border: 0; display: grid; place-items: center;
+  .btn { flex: none; width: 46px; height: 46px; border-radius: 50%; border: 0; display: grid; place-items: center;
     background: var(--line); color: var(--text); cursor: pointer; padding: 0; }
-  .btn svg { width: 22px; height: 22px; fill: currentColor; }
-  .play { width: 60px; height: 60px; background: var(--accent); color: var(--accent-ink); }
-  .play svg { width: 28px; height: 28px; }
+  .btn svg { width: 20px; height: 20px; fill: currentColor; }
   .btn:active { transform: scale(.93); }
+  .state { flex: none; width: 26px; height: 26px; fill: var(--accent); margin: 0 2px; }
+  .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    font-weight: 600; font-size: 15px; }
 
   /* ---------- Scrubber: the whole bottom strip ---------- */
   .scrub { position: relative; height: calc(45px + env(safe-area-inset-bottom));
@@ -103,8 +122,13 @@
   @media (orientation: landscape) and (max-height: 500px) {
     .row { min-height: 44px; }
     .bar { padding: 4px 14px; }
-    .btn { width: 42px; height: 42px; }
-    .play { width: 50px; height: 50px; }
+    .bar { min-height: 52px; }
+    .btn { width: 40px; height: 40px; }
+    .row { padding-right: 114px; } .acts { right: 114px; }
+    .pad { top: 60px; width: 92px; height: 100px; border-radius: 22px; }
+    .pad > svg { top: 14px; width: 34px; height: 34px; margin-left: -17px; }
+    .mini { width: 34px; height: 34px; bottom: 8px; }
+    .mini.l { left: 8px; } .mini.r { right: 8px; }
     .list { padding-top: 62px; }
     .float, .search { top: 6px; }
     .fab, .search input { width: 46px; height: 46px; }
@@ -130,23 +154,19 @@
     </button>
     <button class="fab add" id="add" aria-label="Add music">＋</button>
   </div>
+  <div class="pad" id="pad" role="button" aria-label="Play">
+    <svg viewBox="0 0 24 24" id="padIcon"><path d="M8 5v14l11-7z"/></svg>
+    <button class="mini l" id="padPrev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+    <button class="mini r" id="padNext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
+  </div>
   <input type="file" id="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac" multiple>
 </section>
 
-<section class="bar" id="bar">
+<section class="bar" id="bar" aria-label="Play or pause">
+  <button class="btn" id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+  <button class="btn" id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
+  <svg class="state" viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg>
   <div class="title" id="title">No song</div>
-  <div class="controls">
-    <button class="btn" id="prev" aria-label="Previous">
-      <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg>
-    </button>
-    <button class="btn play" id="play" aria-label="Play">
-      <svg viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg>
-    </button>
-    <button class="btn" id="next" aria-label="Next">
-      <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg>
-    </button>
-  </div>
-  <div></div>
 </section>
 
 <section class="scrub" id="track">
@@ -338,15 +358,33 @@ $('shuffle').onclick = () => {
 
 /* ---------- Player bar ---------- */
 audio.onended = next;
-audio.onplay = audio.onpause = setIcon;
+audio.onplay = () => { setIcon(); keepAwake(); };
+audio.onpause = () => { setIcon(); letSleep(); };
 function setIcon() {
-  $('playIcon').innerHTML = audio.paused ? PLAY : PAUSE;
-  $('play').setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
+  const icon = audio.paused ? PLAY : PAUSE, label = audio.paused ? 'Play' : 'Pause';
+  $('playIcon').innerHTML = icon; $('padIcon').innerHTML = icon;
+  $('pad').setAttribute('aria-label', label);
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
 }
 $('bar').onclick = toggle;                  // whole bar = play/pause
 $('prev').onclick = e => { e.stopPropagation(); prev(); };
 $('next').onclick = e => { e.stopPropagation(); next(); };
+$('pad').onclick = toggle;                  // most of the pad = play/pause
+$('padPrev').onclick = e => { e.stopPropagation(); prev(); };
+$('padNext').onclick = e => { e.stopPropagation(); next(); };
+
+/* ---------- Keep the screen on while playing ---------- */
+let wake = null;
+async function keepAwake() {
+  if (wake || audio.paused || document.hidden || !('wakeLock' in navigator)) return;
+  try {
+    wake = await navigator.wakeLock.request('screen');
+    wake.addEventListener('release', () => { wake = null; });
+  } catch (e) { wake = null; }
+}
+function letSleep() { if (wake) { wake.release().catch(() => {}); wake = null; } }
+// iOS drops the lock when you leave the page — ask again when you come back
+document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
 
 /* ---------- Scrubber (whole bottom strip) ---------- */
 const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };

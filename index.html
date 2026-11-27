@@ -52,6 +52,9 @@
   .row.up { background: var(--upnext); }
   /* artist after the song name, for files named like 01C_Title_Artist */
   .art { color: var(--accent); font-size: .86em; font-weight: 500; margin-left: .55em; }
+  /* track number (A=1, B=2 …) shown before the name while an album is picked */
+  .no { color: var(--muted); font-size: .9em; font-weight: 500; margin-right: .5em;
+    font-variant-numeric: tabular-nums; }
   .label { padding: 10px 18px 4px; font-size: 12px; color: var(--muted); }
   /* row buttons float over the END of the title */
   .acts { position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
@@ -259,7 +262,33 @@ const FORMAT = /^(\d{2})([A-Z])_(.+)_([^_]+)$/;
 function parseName(title) {
   const m = title.match(FORMAT);
   if (!m || !m[3].trim() || !m[4].trim()) return null;
-  return { album: m[1], name: m[3].trim(), artist: m[4].trim() };
+  return { album: m[1], letter: m[2], name: m[3].trim(), artist: m[4].trim() };
+}
+// Album mode: at least one album picked in the filter → songs play in album order, numbers shown
+const albumMode = () => albums.size > 0;
+const trackNo = s => s.letter ? s.letter.charCodeAt(0) - 64 : null;   // A=1, B=2 …
+const cmpStr = (a, b) => (a == null) - (b == null) || (a < b ? -1 : a > b ? 1 : 0);   // missing values last
+// Album order: artists in the order they were tapped, then album number, then track letter
+function cmpAlbum(a, b) {
+  const x = song(a), y = song(b), order = [...filter];
+  return order.indexOf(artistKey(x)) - order.indexOf(artistKey(y))
+    || cmpStr(x.album, y.album) || cmpStr(x.letter, y.letter)
+    || x.title.localeCompare(y.title, 'ja');
+}
+// Line the (filtered) queue up in album order, as a loop.
+// keepNext: the song due next stays next (used when adding files).
+// Otherwise: carry on after the playing song if it's in the selection, else start from track 1.
+function arrangeAlbum(keepNext) {
+  const vis = queue.filter(visible).sort(cmpAlbum), rest = queue.filter(id => !visible(id));
+  if (!vis.length) return;
+  let start = 0;
+  const due = keepNext ? queue.find(visible) : null;
+  if (due != null) start = vis.indexOf(due);
+  else if (cur && visible(cur.id)) {
+    start = vis.findIndex(id => cmpAlbum(id, cur.id) > 0);
+    if (start < 0) start = 0;              // playing the last track → loop back to the first
+  }
+  queue = [...vis.slice(start), ...vis.slice(0, start), ...rest];
 }
 const artistKey = s => s.artist || 'Other';
 function visible(id) {
@@ -272,6 +301,10 @@ function visible(id) {
 // Song name, then the artist in smaller green text
 function fillName(el, s) {
   el.textContent = s.artist ? s.name : s.title;
+  if (albumMode() && s.letter) {
+    const n = document.createElement('span'); n.className = 'no'; n.textContent = trackNo(s);
+    el.insertBefore(n, el.firstChild);
+  }
   if (s.artist) {
     const a = document.createElement('span'); a.className = 'art'; a.textContent = s.artist;
     el.appendChild(a);
@@ -362,12 +395,13 @@ function addSongs(items, save) {
     const title = name.replace(/\.[^.]+$/, '');
     const p = parseName(title);
     library.set(id, { id, title, name: p ? p.name : title, artist: p ? p.artist : null, album: p ? p.album : null,
-      url: URL.createObjectURL(file), file, fname: name, dbKey });
+      letter: p ? p.letter : null, url: URL.createObjectURL(file), file, fname: name, dbKey });
     return id;
   });
   if (save && saving) saveSongs(ids);
   if (!cur) { setCurrent({ id: ids.shift(), up: false }, false); }
   queue.push(...ids);                       // new songs go to the far end (top of the list)
+  if (albumMode()) arrangeAlbum(true);      // slot new album songs into their place in the order
   if (filtering) renderChips();
   render();
 }
@@ -429,7 +463,7 @@ function next() {
     setCurrent({ id: queue.splice(j, 1)[0], up: false }, true);
   }
   else { history.pop(); render(); return; }   // nothing to play
-  if (shuffle) redraw();
+  if (shuffle && !albumMode()) redraw();
   render();
 }
 // ⏮: never reshuffles
@@ -453,11 +487,12 @@ function toggle() {
 // Tapping a song in the next 10 leaves the other 9 alone (the song above slides down to fill the gap).
 // Tapping a song further up plays it and draws a fresh 10.
 function playFromQueue(j) {
-  const fresh = shuffle && !inWindow(j);
+  const fresh = shuffle && !albumMode() && !inWindow(j);
   const id = queue.splice(j, 1)[0];
   retireCurrent();
   setCurrent({ id, up: false }, true);
-  if (fresh) redraw();
+  if (albumMode()) arrangeAlbum();          // carry on from the tapped track
+  else if (fresh) redraw();
   render();
 }
 function playFromUp(j) {                  // no reshuffle
@@ -551,6 +586,7 @@ function render() {
   list.innerHTML = '';
   $('empty').style.display = library.size ? 'none' : 'flex';
   $('add').classList.toggle('hi', !library.size);
+  if (cur) fillName($('title'), song(cur.id));   // track number appears/disappears with album mode
 
   if (searching) {
     const term = $('q').value.trim().toLowerCase();
@@ -602,7 +638,7 @@ $('q').oninput = () => { render(); list.scrollTop = 0; };
 $('shuffle').onclick = () => {
   shuffle = !shuffle;
   $('shuffle').classList.toggle('on', shuffle);
-  if (shuffle) reshuffleAll();
+  if (shuffle && !albumMode()) reshuffleAll();   // an album pick keeps album order
   render();
 };
 
@@ -617,7 +653,8 @@ $('scrim').onclick = () => setFiltering(false);   // tap outside the panel: clos
 
 function filterChanged() {
   $('filterBtn').classList.toggle('on', filter.size > 0);
-  if (shuffle) reshuffleAll();
+  if (albumMode()) arrangeAlbum();
+  else if (shuffle) reshuffleAll();
   renderChips();
   render();
   list.scrollTop = list.scrollHeight;       // jump to the bottom, where the next songs are

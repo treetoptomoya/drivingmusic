@@ -50,6 +50,8 @@
   .row:active { background: var(--line); }
   .row .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .row.up { background: var(--upnext); }
+  /* artist after the song name, for files named like 01C_Title_Artist */
+  .art { color: var(--accent); font-size: .86em; font-weight: 500; margin-left: .55em; }
   .label { padding: 10px 18px 4px; font-size: 12px; color: var(--muted); }
   /* row buttons float over the END of the title */
   .acts { position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
@@ -62,7 +64,7 @@
   .act.minus { font-size: 22px; padding: 0; width: 40px; background: rgba(210,60,60,.55); color: #fff; }
   .act:active { transform: scale(.93); }
   .empty { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center;
-    padding-bottom: 28px; color: var(--muted); font-size: 15px; pointer-events: none; }
+    padding-bottom: 28px; color: var(--muted); font-size: 15px; pointer-events: none; text-align: center; }
 
   /* ---------- Floating buttons + search ---------- */
   .float { position: absolute; top: 10px; right: 14px; z-index: 3; display: flex; gap: 10px; }
@@ -74,10 +76,15 @@
   .fab.hi { background: var(--accent); color: var(--accent-ink); }   /* green until songs are loaded */
   .fab.on { background: var(--accent); color: var(--accent-ink); }
   .fab:active { transform: scale(.94); }
+  #add { -webkit-touch-callout: none; }
+  #add.temp svg { stroke-dasharray: 3.2 2.8; }                     /* saving off: dashed = temporary */
   body.searching #shuffle, body.searching #add, body.searching #filterBtn { display: none; }
 
   /* ---------- Artist filter panel ---------- */
-  .chips { display: none; position: absolute; top: 72px; left: 14px; right: 14px; z-index: 4;
+  .scrim { display: none; position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,.45);
+    touch-action: none; }
+  body.filtering .scrim { display: block; }
+  .chips { display: none; position: absolute; top: 72px; left: 14px; right: 14px; z-index: 5;
     max-height: 55%; overflow-y: auto; padding: 10px; border-radius: 22px;
     flex-wrap: wrap; gap: 8px; background: var(--surface); box-shadow: 0 6px 20px rgba(0,0,0,.25); }
   body.filtering .chips { display: flex; }
@@ -88,7 +95,12 @@
   .chip.on { background: var(--accent); color: var(--accent-ink); }
   .chip.on small { color: inherit; opacity: .7; }
   .chip.clear { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1.5px var(--line); }
+  .chip.album { font-variant-numeric: tabular-nums; }
   .chip:active { transform: scale(.94); }
+  /* album chips for each picked artist */
+  .group { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px;
+    border-top: 1px solid var(--line); }
+  .glabel { width: 100%; font-size: 12px; color: var(--muted); }
   .search { display: none; position: absolute; top: 10px; left: 14px; right: 76px; z-index: 3; }
   body.searching .search { display: block; }
   .search input { width: 100%; height: 52px; border-radius: 26px; border: 0; padding: 0 18px;
@@ -139,6 +151,13 @@
   .t.l { left: 14px; }
   .t.r { right: 14px; }
 
+  /* ---------- Little message (saving on/off) ---------- */
+  .toast { position: fixed; left: 50%; bottom: calc(130px + env(safe-area-inset-bottom)); z-index: 10;
+    transform: translateX(-50%); max-width: 90vw; padding: 10px 16px; border-radius: 18px;
+    background: rgba(20,23,20,.92); color: #fff; font-size: 14px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; transition: opacity .25s; }
+  .toast.show { opacity: 1; }
+
   @media (orientation: landscape) and (max-height: 500px) {
     .row { min-height: 44px; }
     .bar { padding: 4px 14px; }
@@ -158,6 +177,7 @@
     .search { right: 70px; }
     .scrub { height: calc(36px + env(safe-area-inset-bottom)); }
     .t { height: 36px; line-height: 36px; }
+    .toast { bottom: calc(100px + env(safe-area-inset-bottom)); }
   }
 </style>
 </head>
@@ -165,8 +185,9 @@
 
 <section class="queue">
   <div class="list" id="list"></div>
-  <div class="empty" id="empty">Tap the folder button to add music</div>
+  <div class="empty" id="empty">Tap the folder to add music · hold it to switch saving on/off</div>
   <div class="search"><input id="q" type="search" placeholder="Search songs" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+  <div class="scrim" id="scrim"></div>
   <div class="chips" id="chips"></div>
   <div class="float">
     <button class="fab" id="filterBtn" aria-label="Filter by artist">
@@ -178,7 +199,7 @@
     <button class="fab" id="searchBtn" aria-label="Search">
       <svg viewBox="0 0 24 24" id="searchIcon"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     </button>
-    <button class="fab hi" id="add" aria-label="Add music">
+    <button class="fab hi" id="add" aria-label="Add music (hold to switch saving)">
       <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
     </button>
   </div>
@@ -203,6 +224,7 @@
   <span class="t l" id="elapsed">0:00</span><span class="t r" id="remaining">-0:00</span>
 </section>
 
+<div class="toast" id="toast"></div>
 <audio id="audio" preload="auto" playsinline></audio>
 
 <script>
@@ -214,53 +236,148 @@ const SEARCH_ICON = '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>';
 const CLOSE_ICON = '<path d="M6 6l12 12M18 6 6 18"/>';
 
 /* ---------- State ----------
-   library : every song added this session  { id, title, url }
+   library : every song loaded  { id, title, name, artist, album, url, file, fname, dbKey }
    cur     : playing song  { id, up }  (up = it's an Up next copy)
    upNext  : copies waiting to play first   [{ key, id }]  (index 0 plays first)
    queue   : the cycling queue of song ids  (index 0 plays next)
    history : songs already heard, for ⏮      [{ id, up }]
-   filter  : artists picked with the filter button (empty = show everything)   */
+   filter  : artists picked with the filter button (empty = show everything)
+   albums  : per picked artist, the album numbers picked (none = all their songs)   */
 const library = new Map();
 let cur = null, upNext = [], queue = [], history = [];
 let nextId = 1, nextKey = 1;
 let shuffle = false, searching = false, filtering = false, dragging = false;
 const filter = new Set();
+const albums = new Map();
 const WINDOW = 10;    // the "next 10" at the bottom of the queue
 const RECENT = 10;    // songs played this recently can't be drawn into the next 10
 
 const song = id => library.get(id);
-// File names look like 01C_ハルジオン_YOASOBI — the artist is whatever follows the last "_"
-function artistOf(title) {
-  const parts = title.split('_');
-  const a = parts.length > 1 ? parts[parts.length - 1].trim() : '';
-  return a || 'Other';
+// Files named like 01C_ハルジオン_YOASOBI: album number (2 digits) + track letter _ title _ artist.
+// Anything else is shown as-is, with no artist.
+const FORMAT = /^(\d{2})([A-Z])_(.+)_([^_]+)$/;
+function parseName(title) {
+  const m = title.match(FORMAT);
+  if (!m || !m[3].trim() || !m[4].trim()) return null;
+  return { album: m[1], name: m[3].trim(), artist: m[4].trim() };
 }
-const visible = id => !filter.size || filter.has(song(id).artist);
+const artistKey = s => s.artist || 'Other';
+function visible(id) {
+  if (!filter.size) return true;
+  const s = song(id), a = artistKey(s);
+  if (!filter.has(a)) return false;
+  const al = albums.get(a);
+  return !al || al.has(s.album);
+}
+// Song name, then the artist in smaller green text
+function fillName(el, s) {
+  el.textContent = s.artist ? s.name : s.title;
+  if (s.artist) {
+    const a = document.createElement('span'); a.className = 'art'; a.textContent = s.artist;
+    el.appendChild(a);
+  }
+}
+
+/* ---------- Little message ---------- */
+let toastTimer = null;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+/* ---------- Saving songs on the phone (IndexedDB) ----------
+   On (default): songs stay after the page is closed.  Off: nothing is stored (temporary). */
+let saving = true;
+try { saving = localStorage.getItem('saveSongs') !== '0'; } catch (_) {}
+let dbPromise = null;
+function db() {
+  if (!('indexedDB' in window)) return Promise.reject(new Error('no IndexedDB'));
+  return dbPromise || (dbPromise = new Promise((res, rej) => {
+    const r = indexedDB.open('music-player', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('songs', { keyPath: 'k', autoIncrement: true });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => { dbPromise = null; rej(r.error); };
+  }));
+}
+function tx(mode, fn) {
+  return db().then(d => new Promise((res, rej) => {
+    const t = d.transaction('songs', mode), out = fn(t.objectStore('songs'));
+    t.oncomplete = () => res(out && out.result);
+    t.onerror = t.onabort = () => rej(t.error);
+  }));
+}
+function saveSongs(ids) {
+  const todo = ids.map(song).filter(s => s && s.dbKey == null);
+  if (!todo.length) return;
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  tx('readwrite', store => {
+    todo.forEach(s => {
+      const r = store.add({ name: s.fname, blob: s.file });
+      r.onsuccess = () => { s.dbKey = r.result; };
+    });
+  }).catch(() => toast("Couldn't save some songs — phone storage full?"));
+}
+function clearSaved() {
+  library.forEach(s => { s.dbKey = null; });
+  tx('readwrite', store => { store.clear(); }).catch(() => {});
+}
+async function loadSaved() {
+  if (!saving) return;
+  try {
+    const rows = await tx('readonly', store => store.getAll());
+    if (!rows || !rows.length) return;
+    addSongs(rows.map(r => ({ id: nextId++, name: r.name, file: r.blob, dbKey: r.k })), false);
+  } catch (_) {}
+}
+function setAddIcon() { $('add').classList.toggle('temp', !saving); }
+function toggleSaving() {
+  saving = !saving;
+  try { localStorage.setItem('saveSongs', saving ? '1' : '0'); } catch (_) {}
+  setAddIcon();
+  if (saving) { saveSongs([...library.keys()]); toast('Saving on — songs stay after closing'); }
+  else { clearSaved(); toast('Temporary — songs clear when the page closes'); }
+}
 
 /* ---------- Adding files ---------- */
-$('add').onclick = () => $('file').click();
+// Tap the folder = add music.  Hold it = switch saving on/off.
+const addBtn = $('add');
+let holdTimer = null, held = false;
+addBtn.addEventListener('pointerdown', () => {
+  held = false; clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => { held = true; toggleSaving(); }, 550);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(t => addBtn.addEventListener(t, () => clearTimeout(holdTimer)));
+addBtn.addEventListener('contextmenu', e => e.preventDefault());
+addBtn.onclick = () => { if (held) { held = false; return; } $('file').click(); };
+
 $('file').onchange = e => {
   const files = [...e.target.files];
   e.target.value = '';
-  if (!files.length) return;
-  const ids = files.map(f => {
-    const id = nextId++;
-    const title = f.name.replace(/\.[^.]+$/, '');
-    library.set(id, { id, title, artist: artistOf(title), url: URL.createObjectURL(f) });
+  addSongs(files.map(f => ({ id: nextId++, name: f.name, file: f })), true);
+};
+function addSongs(items, save) {
+  if (!items.length) return;
+  const ids = items.map(({ id, name, file, dbKey = null }) => {
+    const title = name.replace(/\.[^.]+$/, '');
+    const p = parseName(title);
+    library.set(id, { id, title, name: p ? p.name : title, artist: p ? p.artist : null, album: p ? p.album : null,
+      url: URL.createObjectURL(file), file, fname: name, dbKey });
     return id;
   });
+  if (save && saving) saveSongs(ids);
   if (!cur) { setCurrent({ id: ids.shift(), up: false }, false); }
   queue.push(...ids);                       // new songs go to the far end (top of the list)
   if (filtering) renderChips();
   render();
-};
+}
 
 /* ---------- Playback core ---------- */
 function setCurrent(c, autoplay) {
   cur = c;
   const s = song(c.id);
   audio.src = s.url;
-  $('title').textContent = s.title;
+  fillName($('title'), s);
   if (autoplay) audio.play().catch(() => {});
   updateSession();
 }
@@ -352,7 +469,7 @@ function playFromUp(j) {                  // no reshuffle
 function addUp(id) { upNext.push({ key: nextKey++, id }); render(); }
 function upToFront(j) { upNext.unshift(upNext.splice(j, 1)[0]); render(); }
 function removeUp(j) { upNext.splice(j, 1); render(); }
-function playById(id) {                   // ▶ in search
+function playById(id) {                   // tapping a search result
   const j = queue.indexOf(id);
   if (j > -1) return playFromQueue(j);
   if (cur && cur.id === id) { audio.currentTime = 0; audio.play().catch(() => {}); }
@@ -365,10 +482,10 @@ function btn(label, cls, fn) {
   b.onclick = e => { e.stopPropagation(); fn(); };
   return b;
 }
-function row(title, cls, onTap, buttons, swipeId = null) {
+function row(s, cls, onTap, buttons, swipeId = null) {
   const r = document.createElement('div');
   r.className = 'row ' + cls;
-  const n = document.createElement('span'); n.className = 'name'; n.textContent = title;
+  const n = document.createElement('span'); n.className = 'name'; fillName(n, s);
   r.appendChild(n);
   if (buttons.length) { const a = document.createElement('div'); a.className = 'acts'; buttons.forEach(b => a.appendChild(b)); r.appendChild(a); }
   if (onTap) r.onclick = () => { if (!r.dataset.swiped) onTap(); };
@@ -439,9 +556,8 @@ function render() {
     const term = $('q').value.trim().toLowerCase();
     const hits = [...library.values()].filter(s => s.title.toLowerCase().includes(term));
     if (!hits.length && library.size) { const l = document.createElement('div'); l.className = 'label'; l.textContent = 'No matches'; list.appendChild(l); }
-    hits.forEach(s => list.appendChild(row(s.title, '', null, [
+    hits.forEach(s => list.appendChild(row(s, '', () => playById(s.id), [
       btn('＋', 'plus', () => addUp(s.id)),
-      btn('▶', 'go', () => playById(s.id)),
     ], s.id)));
     return;
   }
@@ -453,10 +569,10 @@ function render() {
     const id = queue[j];
     if (!visible(id)) continue;             // filtered out — still in the queue, just hidden
     shown++;
-    list.appendChild(row(song(id).title, '', () => playFromQueue(j), [btn('＋', 'plus', () => addUp(id))], id));
+    list.appendChild(row(song(id), '', () => playFromQueue(j), [btn('＋', 'plus', () => addUp(id))], id));
   }
   for (let j = upNext.length - 1; j >= 0; j--) {
-    list.appendChild(row(song(upNext[j].id).title, 'up', () => playFromUp(j), [
+    list.appendChild(row(song(upNext[j].id), 'up', () => playFromUp(j), [
       btn('Play next', '', () => upToFront(j)),
       btn('−', 'minus', () => removeUp(j)),
     ]));
@@ -490,12 +606,15 @@ $('shuffle').onclick = () => {
   render();
 };
 
-/* ---------- Artist filter ---------- */
-$('filterBtn').onclick = () => {
-  filtering = !filtering;
-  document.body.classList.toggle('filtering', filtering);
-  if (filtering) renderChips();
-};
+/* ---------- Artist + album filter ---------- */
+function setFiltering(on) {
+  filtering = on;
+  document.body.classList.toggle('filtering', on);
+  if (on) renderChips();
+}
+$('filterBtn').onclick = () => setFiltering(!filtering);
+$('scrim').onclick = () => setFiltering(false);   // tap outside the panel: close, keep the choices
+
 function filterChanged() {
   $('filterBtn').classList.toggle('on', filter.size > 0);
   if (shuffle) reshuffleAll();
@@ -503,26 +622,49 @@ function filterChanged() {
   render();
   list.scrollTop = list.scrollHeight;       // jump to the bottom, where the next songs are
 }
+function chip(text, count, on, fn, cls = '') {
+  const c = document.createElement('button');
+  c.className = 'chip' + (cls ? ' ' + cls : '') + (on ? ' on' : '');
+  c.textContent = text;
+  const n = document.createElement('small'); n.textContent = count; c.appendChild(n);
+  c.onclick = fn;
+  return c;
+}
 function renderChips() {
+  const box = $('chips'), keep = box.scrollTop;
   const counts = new Map();
-  library.forEach(s => counts.set(s.artist, (counts.get(s.artist) || 0) + 1));
-  const box = $('chips');
+  library.forEach(s => { const a = artistKey(s); counts.set(a, (counts.get(a) || 0) + 1); });
   box.innerHTML = '';
   if (!counts.size) { box.innerHTML = '<span class="label">Add music first</span>'; return; }
-  [...counts.keys()].sort((a, b) => a.localeCompare(b, 'ja')).forEach(a => {
-    const c = document.createElement('button');
-    c.className = 'chip' + (filter.has(a) ? ' on' : '');
-    c.textContent = a;
-    const n = document.createElement('small'); n.textContent = counts.get(a); c.appendChild(n);
-    c.onclick = () => { filter.has(a) ? filter.delete(a) : filter.add(a); filterChanged(); };
-    box.appendChild(c);
-  });
+  const artists = [...counts.keys()].sort((a, b) => a.localeCompare(b, 'ja'));
+  artists.forEach(a => box.appendChild(chip(a, counts.get(a), filter.has(a), () => {
+    if (filter.has(a)) { filter.delete(a); albums.delete(a); } else filter.add(a);
+    filterChanged();
+  })));
   if (filter.size) {
     const c = document.createElement('button');
     c.className = 'chip clear'; c.textContent = 'Clear';
-    c.onclick = () => { filter.clear(); filterChanged(); };
+    c.onclick = () => { filter.clear(); albums.clear(); filterChanged(); };
     box.appendChild(c);
   }
+  // For each picked artist: only the album numbers that actually exist in their files
+  artists.filter(a => filter.has(a)).forEach(a => {
+    const per = new Map();
+    library.forEach(s => { if (artistKey(s) === a && s.album) per.set(s.album, (per.get(s.album) || 0) + 1); });
+    if (!per.size) return;
+    const g = document.createElement('div'); g.className = 'group';
+    const l = document.createElement('div'); l.className = 'glabel'; l.textContent = a; g.appendChild(l);
+    const picked = albums.get(a);
+    [...per.keys()].sort().forEach(n => g.appendChild(chip(n, per.get(n), !!(picked && picked.has(n)), () => {
+      let set = albums.get(a);
+      if (!set) albums.set(a, set = new Set());
+      set.has(n) ? set.delete(n) : set.add(n);
+      if (!set.size) albums.delete(a);
+      filterChanged();
+    }, 'album')));
+    box.appendChild(g);
+  });
+  box.scrollTop = keep;
 }
 
 /* ---------- Player bar ---------- */
@@ -582,7 +724,9 @@ track.addEventListener('pointercancel', () => { dragging = false; });
 /* ---------- Lock-screen controls ---------- */
 function updateSession() {
   if (!('mediaSession' in navigator) || !cur) return;
-  navigator.mediaSession.metadata = new MediaMetadata({ title: song(cur.id).title });
+  const s = song(cur.id);
+  // recognised file name: song title + artist; otherwise just the file name
+  navigator.mediaSession.metadata = new MediaMetadata(s.artist ? { title: s.name, artist: s.artist } : { title: s.title });
 }
 function updatePosition() {
   if (!('mediaSession' in navigator) || !audio.duration || !navigator.mediaSession.setPositionState) return;
@@ -600,7 +744,9 @@ if ('mediaSession' in navigator) {
   set('seekto', d => { audio.currentTime = d.seekTime; updatePosition(); });
 }
 
+setAddIcon();
 render();
+loadSaved();
 </script>
 </body>
 </html>

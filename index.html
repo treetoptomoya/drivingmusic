@@ -153,6 +153,12 @@
     color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.35); pointer-events: none; }
   .t.l { left: 14px; }
   .t.r { right: 14px; }
+  /* press cover: hides the whole strip, then uncovers bottom → top over 0.4s.
+     Lift before it's gone = play/pause; once it's gone = scrubber mode. */
+  .cover { position: absolute; inset: 0; z-index: 2; background: #fff; pointer-events: none;
+    opacity: 0; transform-origin: top; transform: scaleY(1); }
+  @media (prefers-color-scheme: dark) { .cover { background: #000; } }
+  .scrub.holding .cover { opacity: 1; transform: scaleY(0); transition: transform .4s linear; }
 
   /* ---------- Little message (saving on/off) ---------- */
   .toast { position: fixed; left: 50%; bottom: calc(130px + env(safe-area-inset-bottom)); z-index: 10;
@@ -225,6 +231,7 @@
   <div class="fill" id="fill"></div>
   <div class="shade l"></div><div class="shade r"></div>
   <span class="t l" id="elapsed">0:00</span><span class="t r" id="remaining">-0:00</span>
+  <div class="cover"></div>
 </section>
 
 <div class="toast" id="toast"></div>
@@ -706,7 +713,7 @@ function renderChips() {
 
 /* ---------- Player bar ---------- */
 audio.onended = next;
-audio.onplay = () => { setIcon(); keepAwake(); };
+audio.onplay = () => { setIcon(); keepAwake(); updateSession(); };
 audio.onpause = () => { setIcon(); letSleep(); };
 function setIcon() {
   const icon = audio.paused ? PLAY : PAUSE, label = audio.paused ? 'Play' : 'Pause';
@@ -745,32 +752,59 @@ function paint(t) {
 audio.ontimeupdate = () => { if (!dragging) paint(audio.currentTime); updatePosition(); };
 audio.onloadedmetadata = () => paint(0);
 
-const track = $('track');
-function ratio(e) { const r = track.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); }
+// Tap = play/pause.  Move > 8px = scrub straight away.  Hold still 0.4s (cover fully gone) = scrub.
+// Once scrubbing, there's no going back to play/pause for that press.
+const track = $('track'), TAP_MOVE = 8, HOLD_MS = 400;
+let press = null;   // { id, x0, x, mode: 'wait' | 'scrub' | 'none', timer }
+function ratio(x) { const r = track.getBoundingClientRect(); return Math.min(1, Math.max(0, (x - r.left) / r.width)); }
+function toScrub() {
+  if (!press || press.mode !== 'wait') return;
+  clearTimeout(press.timer);
+  track.classList.remove('holding');
+  if (!audio.duration) { press.mode = 'none'; return; }   // song not loaded yet: nothing to scrub
+  press.mode = 'scrub'; dragging = true;
+  paint(ratio(press.x) * audio.duration);
+}
+function endPress() {
+  if (press) clearTimeout(press.timer);
+  track.classList.remove('holding');
+  dragging = false; press = null;
+}
 track.addEventListener('pointerdown', e => {
-  if (!audio.duration) return;
-  dragging = true; track.setPointerCapture(e.pointerId); paint(ratio(e) * audio.duration);
+  if (e.button > 0 || press || !cur) return;
+  try { track.setPointerCapture(e.pointerId); } catch (_) {}
+  press = { id: e.pointerId, x0: e.clientX, x: e.clientX, mode: 'wait' };
+  void track.offsetWidth;                   // restart the uncover animation from fully covered
+  track.classList.add('holding');
+  press.timer = setTimeout(toScrub, HOLD_MS);
 });
-track.addEventListener('pointermove', e => { if (dragging) paint(ratio(e) * audio.duration); });
+track.addEventListener('pointermove', e => {
+  if (!press || e.pointerId !== press.id) return;
+  press.x = e.clientX;
+  if (press.mode === 'wait' && Math.abs(press.x - press.x0) > TAP_MOVE) toScrub();
+  else if (press.mode === 'scrub') paint(ratio(press.x) * audio.duration);
+});
 track.addEventListener('pointerup', e => {
-  if (!dragging) return; dragging = false;
-  audio.currentTime = ratio(e) * audio.duration; updatePosition();
+  if (!press || e.pointerId !== press.id) return;
+  const mode = press.mode;
+  endPress();
+  if (mode === 'wait') toggle();
+  else if (mode === 'scrub') { audio.currentTime = ratio(e.clientX) * audio.duration; updatePosition(); }
 });
-track.addEventListener('pointercancel', () => { dragging = false; });
+track.addEventListener('pointercancel', e => {
+  if (!press || e.pointerId !== press.id) return;
+  endPress(); paint(audio.currentTime);    // no play/pause, no seek
+});
 
 /* ---------- Lock-screen controls ---------- */
+// iOS resets the lock-screen controls when playback starts or the source changes,
+// so everything is set again on every play and every track change.
 function updateSession() {
   if (!('mediaSession' in navigator) || !cur) return;
-  const s = song(cur.id);
+  const ms = navigator.mediaSession, s = song(cur.id);
+  const set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) {} };
   // recognised file name: song title + artist; otherwise just the file name
-  navigator.mediaSession.metadata = new MediaMetadata(s.artist ? { title: s.name, artist: s.artist } : { title: s.title });
-}
-function updatePosition() {
-  if (!('mediaSession' in navigator) || !audio.duration || !navigator.mediaSession.setPositionState) return;
-  try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: audio.currentTime, playbackRate: 1 }); } catch (e) {}
-}
-if ('mediaSession' in navigator) {
-  const ms = navigator.mediaSession, set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) {} };
+  try { ms.metadata = new MediaMetadata(s.artist ? { title: s.name, artist: s.artist } : { title: s.title }); } catch (e) {}
   // Clearing the seek handlers makes iOS show ⏮ / ⏭ instead of "10 seconds" buttons
   set('seekbackward', null);
   set('seekforward', null);
@@ -780,7 +814,10 @@ if ('mediaSession' in navigator) {
   set('nexttrack', next);
   set('seekto', d => { audio.currentTime = d.seekTime; updatePosition(); });
 }
-
+function updatePosition() {
+  if (!('mediaSession' in navigator) || !audio.duration || !navigator.mediaSession.setPositionState) return;
+  try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: audio.currentTime, playbackRate: 1 }); } catch (e) {}
+}
 setAddIcon();
 render();
 loadSaved();

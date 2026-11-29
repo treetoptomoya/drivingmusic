@@ -33,8 +33,13 @@
     padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
   button { font: inherit; }
 
+  :root { --barH: 64px; }
+
   /* ---------- Queue ---------- */
-  .queue { position: relative; flex: 1; min-height: 0; }
+  /* .main = everything between the top of the screen and the scrubber.
+     The queue fills it except the player bar's height at the bottom. */
+  .main { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+  .queue { position: absolute; left: 0; right: 0; top: 0; bottom: var(--barH); }
   /* overflow-x hidden: a row dragged right would otherwise make the list sideways-scrollable,
      and Safari would steal the swipe */
   .list { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
@@ -131,8 +136,12 @@
   .mini:active { transform: scale(.9); }
 
   /* ---------- Player bar ---------- */
-  .bar { display: flex; align-items: center; gap: 10px; min-height: 64px;
-    padding: 8px 14px; background: var(--surface); border-top: 1px solid var(--line); cursor: pointer; }
+  .bar { position: relative; flex: none; display: flex; align-items: center; gap: 10px; height: var(--barH);
+    padding: 0 14px; background: var(--surface); border-top: 1px solid var(--line); cursor: pointer;
+    touch-action: none; }
+  /* bar parts that fade away as the now playing screen is pulled up */
+  .bar .fade { opacity: calc(1 - var(--p) * 2.5); }
+  body.np-open .bar .fade { pointer-events: none; }
   .btn { flex: none; width: 46px; height: 46px; border-radius: 50%; border: 0; display: grid; place-items: center;
     background: var(--line); color: var(--text); cursor: pointer; padding: 0; }
   .btn svg { width: 20px; height: 20px; fill: currentColor; }
@@ -140,6 +149,38 @@
   .state { flex: none; width: 26px; height: 26px; fill: var(--accent); margin: 0 2px; }
   .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
     font-weight: 600; font-size: 15px; }
+
+  /* ---------- waveform: mini square at the right end of the bar ---------- */
+  .wfmini { flex: none; width: 46px; height: 46px; border: 0; padding: 0; overflow: hidden; cursor: pointer;
+    background: none; -webkit-touch-callout: none; }
+  .wfmini canvas, .wfbig canvas { width: 100%; height: 100%; display: block; }
+
+  /* ---------- Now playing screen ----------
+     .np holds the bar (top) + the screen under it. Closed: pushed down so only the bar shows.
+     --p = how far it's open (0 closed … 1 open), drives the fades. */
+  .np { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column;
+    background: var(--bg); --p: 0; transform: translateY(calc(100% - var(--barH))); }
+  .np.open { --p: 1; transform: none; }
+  /* title-only strip: centred, or left-aligned and cut off on the right when too long */
+  .npTitle { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 20px;
+    pointer-events: none; opacity: calc(var(--p) * 2.5 - 1.5); }
+  .npTitle span { display: block; width: fit-content; max-width: 100%; margin: 0 auto; overflow: hidden;
+    white-space: nowrap; text-overflow: ellipsis; font-weight: 600; font-size: 17px; }
+  .npBody { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 36px; padding: 20px 24px 28px; container-type: size; }
+  .wfbig { flex: none; cursor: pointer; touch-action: none; -webkit-touch-callout: none;
+    width: min(calc(100vw - 48px), calc(100dvh - 380px)); height: min(calc(100vw - 48px), calc(100dvh - 380px));
+    -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+  @supports (width: 1cqh) {
+    .wfbig { width: min(100cqw, 100cqh - 120px); height: min(100cqw, 100cqh - 120px); }
+  }
+  .npCtrls { flex: none; display: flex; align-items: center; gap: 28px; }
+  .nb { flex: none; width: 68px; height: 68px; border-radius: 50%; border: 0; padding: 0; display: grid;
+    place-items: center; background: var(--pill); color: var(--text); cursor: pointer; }
+  .nb svg { width: 26px; height: 26px; fill: currentColor; }
+  .nb.play { width: 82px; height: 82px; }                       /* 120% of the side buttons */
+  .nb.play svg { width: 34px; height: 34px; }
+  .nb:active { transform: scale(.93); }
 
   /* ---------- Scrubber: the whole bottom strip ---------- */
   .scrub { position: relative; height: calc(45px + env(safe-area-inset-bottom));
@@ -168,10 +209,19 @@
   .toast.show { opacity: 1; }
 
   @media (orientation: landscape) and (max-height: 500px) {
+    :root { --barH: 52px; }
     .row { min-height: 44px; }
-    .bar { padding: 4px 14px; }
-    .bar { min-height: 52px; }
     .btn { width: 40px; height: 40px; }
+    .wfmini { width: 40px; height: 40px; }
+    /* now playing screen sideways: squircle left, buttons right */
+    .npBody { flex-direction: row; gap: 40px; padding: 14px 24px; }
+    .wfbig { width: min(calc(100dvh - 150px), calc(50vw - 40px)); height: min(calc(100dvh - 150px), calc(50vw - 40px)); }
+    @supports (width: 1cqh) {
+      .wfbig { width: min(100cqh, 100cqw - 300px); height: min(100cqh, 100cqw - 300px); }
+    }
+    .npCtrls { gap: 22px; }
+    .nb { width: 58px; height: 58px; }
+    .nb.play { width: 70px; height: 70px; }
     .row { padding-right: 180px; } .acts { right: 180px; }
     .pad { display: block; top: 60px; bottom: 10px; width: 156px; height: auto; border-radius: 24px; }
     .pad > svg { top: calc((100% - 67px) / 2 - 20px); width: 40px; height: 40px; margin-left: -20px; }
@@ -192,6 +242,7 @@
 </head>
 <body>
 
+<div class="main">
 <section class="queue">
   <div class="list" id="list"></div>
   <div class="empty" id="empty">Tap the folder to add music · hold it to switch saving on/off</div>
@@ -220,12 +271,26 @@
   <input type="file" id="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac" multiple>
 </section>
 
-<section class="bar" id="bar" aria-label="Play or pause">
-  <button class="btn" id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
-  <button class="btn" id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
-  <svg class="state" viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg>
-  <div class="title" id="title">No song</div>
-</section>
+<!-- Now playing: the bar on top, the screen under it. Pull the bar up to open. -->
+<div class="np" id="np">
+  <section class="bar" id="bar" aria-label="Play or pause">
+    <button class="btn fade" id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+    <button class="btn fade" id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
+    <svg class="state fade" viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg>
+    <div class="title fade" id="title">No song</div>
+    <button class="wfmini fade" id="wfMini" aria-label="Waveform"><canvas id="wfMiniC"></canvas></button>
+    <div class="npTitle"><span id="npTitle"></span></div>
+  </section>
+  <div class="npBody" id="npBody">
+    <div class="wfbig" id="wfBig" role="button" aria-label="Change waveform colours"><canvas id="wfBigC"></canvas></div>
+    <div class="npCtrls">
+      <button class="nb" id="npPrev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+      <button class="nb play" id="npPlay" aria-label="Play"><svg viewBox="0 0 24 24" id="npPlayIcon"><path d="M8 5v14l11-7z"/></svg></button>
+      <button class="nb" id="npNext" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
+    </div>
+  </div>
+</div>
+</div>
 
 <section class="scrub" id="track">
   <div class="fill" id="fill"></div>
@@ -240,6 +305,9 @@
 <script>
 const $ = id => document.getElementById(id);
 const audio = $('audio'), list = $('list');
+// Silent copy of the playing song, only for the waveform to listen to.
+// The real player never goes through Web Audio, so playback with the screen locked stays safe.
+const mirror = new Audio(); mirror.preload = 'auto';
 const PLAY = '<path d="M8 5v14l11-7z"/>';
 const PAUSE = '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
 const SEARCH_ICON = '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>';
@@ -418,7 +486,9 @@ function setCurrent(c, autoplay) {
   cur = c;
   const s = song(c.id);
   audio.src = s.url;
+  if (mirror.src !== s.url) mirror.src = s.url;   // the silent copy the waveform listens to
   fillName($('title'), s);
+  $('npTitle').textContent = s.artist ? s.name : s.title;
   if (autoplay) audio.play().catch(() => {});
   updateSession();
 }
@@ -717,11 +787,11 @@ audio.onplay = () => { setIcon(); keepAwake(); updateSession(); };
 audio.onpause = () => { setIcon(); letSleep(); };
 function setIcon() {
   const icon = audio.paused ? PLAY : PAUSE, label = audio.paused ? 'Play' : 'Pause';
-  $('playIcon').innerHTML = icon; $('padIcon').innerHTML = icon;
-  $('pad').setAttribute('aria-label', label);
+  $('playIcon').innerHTML = icon; $('padIcon').innerHTML = icon; $('npPlayIcon').innerHTML = icon;
+  $('pad').setAttribute('aria-label', label); $('npPlay').setAttribute('aria-label', label);
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
 }
-$('bar').onclick = toggle;                  // whole bar = play/pause
+$('bar').onclick = () => { if (!npOpen) toggle(); };   // whole bar = play/pause (title-only strip when open: nothing)
 $('prev').onclick = e => { e.stopPropagation(); prev(); };
 $('next').onclick = e => { e.stopPropagation(); next(); };
 $('pad').onclick = toggle;                  // most of the pad = play/pause
@@ -818,6 +888,238 @@ function updatePosition() {
   if (!('mediaSession' in navigator) || !audio.duration || !navigator.mediaSession.setPositionState) return;
   try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: audio.currentTime, playbackRate: 1 }); } catch (e) {}
 }
+/* ---------- waveform ----------
+   Row B settings. 23 bars, left to right: edge, 20,18..2, 1 (bass), 3..21, edge.
+   Bar 1 = exact slice at 100 Hz, bars 2–21 = 240–11,500 Hz log-spaced, edges = loudest above 18,500 Hz.
+   Mirrored vertically, gradient tip → centre → tip. */
+const WF = {
+  fft: 8192, bassHz: 100, lowHz: 240, highHz: 11500, edgeHz: 18500,
+  minDb: -100, maxDb: -30, sensitivity: 95, smoothing: 20, rise: 79, fall: 80,
+  barWidth: 100, minBar: 2, curve: [2, 4, 21, 85, 100]     // E, D, C, B, A
+};
+const WF_COLOURS = [                                        // tap the squircle to cycle
+  { bar: '#a0e198', tip: '#36ba71', bg: '#94e596' },        // 1 Default (green)
+  { bar: '#003312', tip: '#091b04', bg: '#000000' },        // 2 Dark
+  { bar: '#333333', tip: '#000000', bg: '#cfcfcf' },        // 3 Grey
+];
+let wfColour = 0;
+try { wfColour = (parseInt(localStorage.getItem('wfColour'), 10) || 0) % WF_COLOURS.length; } catch (_) {}
+const WF_ORDER = ['E'];
+for (let n = 20; n >= 2; n -= 2) WF_ORDER.push(n);
+WF_ORDER.push(1);
+for (let n = 3; n <= 21; n += 2) WF_ORDER.push(n);
+WF_ORDER.push('E');
+
+let ac = null, analyser = null, wfData = null, mirrorUnlocked = false;
+// iPhone only allows sound reading to start from a tap, so every tap tries to start / wake it
+function wfUnlock() {
+  try {
+    if (!ac) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      ac = new AC();
+      const src = ac.createMediaElementSource(mirror);
+      analyser = ac.createAnalyser();
+      analyser.fftSize = WF.fft;
+      analyser.smoothingTimeConstant = WF.smoothing / 100;
+      analyser.minDecibels = WF.minDb;
+      analyser.maxDecibels = WF.maxDb;
+      wfData = new Uint8Array(analyser.frequencyBinCount);
+      const mute = ac.createGain(); mute.gain.value = 0;    // the copy is never heard
+      src.connect(analyser); analyser.connect(mute); mute.connect(ac.destination);
+    }
+    if (ac.state !== 'running') ac.resume().catch(() => {});   // mirrorSync puts it back to sleep if not needed
+    if (!mirrorUnlocked && mirror.src) {                    // first play of the copy must come from a tap
+      mirrorUnlocked = true;
+      mirror.play().then(mirrorSync).catch(() => { mirrorUnlocked = false; });
+    }
+  } catch (_) {}
+}
+document.addEventListener('touchend', wfUnlock, true);
+document.addEventListener('click', wfUnlock, true);
+
+// Keep the copy in step with the real player. It only runs while the page is on screen.
+function mirrorSync() {
+  if (!ac || !mirror.src) return;
+  if (audio.paused || document.hidden) {
+    if (!mirror.paused) mirror.pause();
+    if (ac.state === 'running') ac.suspend().catch(() => {});
+    return;
+  }
+  if (Math.abs(mirror.currentTime - audio.currentTime) > 0.3) mirror.currentTime = audio.currentTime;
+  if (ac.state !== 'running') ac.resume().catch(() => {});
+  if (mirror.paused && mirrorUnlocked) mirror.play().catch(() => {});
+}
+['play', 'pause', 'seeked'].forEach(t => audio.addEventListener(t, mirrorSync));
+document.addEventListener('visibilitychange', () => { mirrorSync(); wfDirty = true; });
+
+function wfMaxAbove(f, hz) {
+  let m = 0;
+  for (let b = Math.floor(f / hz); b < wfData.length; b++) if (wfData[b] > m) m = wfData[b];
+  return m;
+}
+function wfRead(n, hz) {
+  if (n === 1)   return wfData[Math.round(WF.bassHz / hz)];
+  if (n === 'E') return wfMaxAbove(WF.edgeHz, hz);
+  const f = WF.lowHz * Math.pow(WF.highHz / WF.lowHz, (n - 2 + 0.5) / 20);
+  return wfData[Math.min(wfData.length - 1, Math.round(f / hz))];
+}
+function wfCurve(v) {      // loudness 0..1 -> bar height 0..1
+  const c = WF.curve, p = Math.min(3.999, v * 4), i = Math.floor(p), f = p - i;
+  return (c[i] + (c[i + 1] - c[i]) * f) / 100;
+}
+
+// One sound reading feeds both boxes. Each canvas stays sharp at whatever size it is.
+const wfBoxes = [$('wfMiniC'), $('wfBigC')].map(c => ({ c, ctx: c.getContext('2d') }));
+let wfDirty = true;
+const wfRO = new ResizeObserver(() => {
+  const dpr = window.devicePixelRatio || 1;
+  wfBoxes.forEach(b => {
+    const w = Math.round(b.c.clientWidth * dpr), h = Math.round(b.c.clientHeight * dpr);
+    if (w && h && (b.c.width !== w || b.c.height !== h)) { b.c.width = w; b.c.height = h; }
+  });
+  wfDirty = true;
+});
+wfBoxes.forEach(b => wfRO.observe(b.c));
+
+function wfPaint(b) {
+  const { c, ctx } = b, w = c.width, h = c.height, dpr = window.devicePixelRatio || 1;
+  if (!w || !h) return;
+  const col = WF_COLOURS[wfColour];
+  ctx.fillStyle = col.bg;
+  ctx.fillRect(0, 0, w, h);
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, col.tip); grad.addColorStop(0.5, col.bar); grad.addColorStop(1, col.tip);
+  ctx.fillStyle = grad;
+  const slot = w / WF_ORDER.length, bw = slot * WF.barWidth / 100;
+  for (let i = 0; i < WF_ORDER.length; i++) {
+    const half = Math.max(WF.minBar * dpr / 2, wfBars[i] * h / 2 * 0.95);
+    ctx.fillRect(i * slot + (slot - bw) / 2, h / 2 - half, bw, half * 2);
+  }
+}
+const wfBars = new Array(WF_ORDER.length).fill(0);
+let wfLastSync = 0, wfStill = false;
+function wfFrame(now) {
+  requestAnimationFrame(wfFrame);
+  if (document.hidden) return;
+  if (now - wfLastSync > 1000) { wfLastSync = now; mirrorSync(); }   // fix any drift once a second
+  const live = analyser && !audio.paused && !mirror.paused && ac.state === 'running';
+  if (live) analyser.getByteFrequencyData(wfData);
+  const hz = ac ? ac.sampleRate / WF.fft : 1;
+  let moving = live;
+  for (let i = 0; i < WF_ORDER.length; i++) {
+    const t = live ? Math.min(1, wfCurve(wfRead(WF_ORDER[i], hz) / 255) * WF.sensitivity / 100) : 0;
+    wfBars[i] += (t - wfBars[i]) * (t > wfBars[i] ? WF.rise : WF.fall) / 100;
+    if (wfBars[i] > 0.001) moving = true;
+  }
+  if (!moving && wfStill && !wfDirty) return;              // nothing changed: skip drawing (battery)
+  wfStill = !moving; wfDirty = false;
+  if (npP < 1) wfPaint(wfBoxes[0]);                         // mini, while the bar shows it
+  if (npP > 0) wfPaint(wfBoxes[1]);                         // big, while the screen is (partly) open
+}
+requestAnimationFrame(wfFrame);
+
+// Mini waveform: a button for later (long press reserved). A tap does nothing for now.
+$('wfMini').addEventListener('click', e => e.stopPropagation());
+$('wfMini').addEventListener('contextmenu', e => e.preventDefault());
+
+// Squircle: the waveform with its corners cut away by a mask (the drawing itself is unchanged)
+(function squircleMask() {
+  const n = 5, pts = [];
+  for (let d = 0; d < 360; d += 2) {
+    const a = d * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    pts.push((50 + 50 * Math.sign(c) * Math.pow(Math.abs(c), 2 / n)).toFixed(2) + ',' +
+             (50 + 50 * Math.sign(s) * Math.pow(Math.abs(s), 2 / n)).toFixed(2));
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="${pts.join(' ')}"/></svg>`;
+  const url = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  const el = $('wfBig');
+  el.style.webkitMaskImage = url; el.style.maskImage = url;
+})();
+function cycleColours() {
+  wfColour = (wfColour + 1) % WF_COLOURS.length;
+  try { localStorage.setItem('wfColour', String(wfColour)); } catch (_) {}
+  wfDirty = true;
+}
+
+/* ---------- Now playing screen: pull the bar up to open, pull the strip or squircle down to close ---------- */
+const np = $('np'), bar = $('bar');
+let npOpen = false, npP = 0, npY = 0, npAnim = 0, sheet = null, suppressClick = false;
+const npRange = () => np.offsetHeight - bar.offsetHeight;   // how far it travels
+function npSet(y, range) {                                  // y: 0 = open … range = closed
+  npY = y; npP = range > 0 ? 1 - y / range : 0;
+  np.style.transform = `translateY(${y}px)`;
+  np.style.setProperty('--p', npP.toFixed(3));
+  wfDirty = true;
+}
+function npSettle(open) {
+  cancelAnimationFrame(npAnim);
+  const range = npRange(), from = npY, to = open ? 0 : range, t0 = performance.now(), dur = 280;
+  const step = now => {
+    const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+    npSet(from + (to - from) * e, range);
+    if (k < 1) { npAnim = requestAnimationFrame(step); return; }
+    npAnim = 0; npOpen = open; npP = open ? 1 : 0;
+    np.classList.toggle('open', open);
+    document.body.classList.toggle('np-open', open);
+    np.style.transform = ''; np.style.removeProperty('--p');   // rest state comes from CSS (survives rotating)
+    wfDirty = true;
+  };
+  npAnim = requestAnimationFrame(step);
+}
+function sheetDown(e, from) {
+  if (e.button > 0 || sheet || npAnim) return;
+  if (from === 'squircle' && !npOpen) return;
+  sheet = { id: e.pointerId, el: e.currentTarget, from, x0: e.clientX, y0: e.clientY, mode: '?',
+    range: npRange(), lastY: e.clientY, lastT: e.timeStamp, v: 0 };
+}
+function sheetMove(e) {
+  const d = sheet;
+  if (!d || e.pointerId !== d.id) return;
+  const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+  if (d.mode === '?') {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;       // still a tap
+    suppressClick = true;                                   // moved: not a tap any more
+    const rightWay = npOpen ? dy > 0 : dy < 0;              // closed: up only · open: down only
+    if (Math.abs(dy) <= Math.abs(dx) || !rightWay) { d.mode = 'no'; return; }
+    d.mode = 'y';
+    try { d.el.setPointerCapture(d.id); } catch (_) {}
+  }
+  if (d.mode !== 'y') return;
+  const dt = e.timeStamp - d.lastT;
+  if (dt > 0) d.v = (e.clientY - d.lastY) / dt;
+  d.lastY = e.clientY; d.lastT = e.timeStamp;
+  npSet(Math.min(d.range, Math.max(0, (npOpen ? 0 : d.range) + dy)), d.range);
+}
+function sheetUp(e) {
+  const d = sheet;
+  if (!d || e.pointerId !== d.id) return;
+  sheet = null;
+  setTimeout(() => { suppressClick = false; }, 350);
+  if (d.mode === '?') { if (e.type === 'pointerup' && d.from === 'squircle') cycleColours(); return; }
+  if (d.mode !== 'y') return;
+  if (e.type !== 'pointerup') return npSettle(npOpen);       // cancelled: go back
+  let open;
+  if (e.timeStamp - d.lastT > 100) d.v = 0;                 // finger stopped before lifting: not a flick
+  if (Math.abs(d.v) > 0.5) open = d.v < 0;                  // flick
+  else open = npOpen ? npP > 2 / 3 : npP > 1 / 3;           // past about a third
+  npSettle(open);
+}
+bar.addEventListener('pointerdown', e => sheetDown(e, 'bar'));
+$('wfBig').addEventListener('pointerdown', e => sheetDown(e, 'squircle'));
+[bar, $('wfBig')].forEach(el => {
+  el.addEventListener('pointermove', sheetMove);
+  el.addEventListener('pointerup', sheetUp);
+  el.addEventListener('pointercancel', sheetUp);
+});
+$('wfBig').addEventListener('contextmenu', e => e.preventDefault());
+// a drag on the bar must not also count as a tap on it or its buttons
+bar.addEventListener('click', e => { if (suppressClick) { e.stopPropagation(); e.preventDefault(); } }, true);
+
+$('npPrev').onclick = prev;
+$('npPlay').onclick = toggle;
+$('npNext').onclick = next;
+
 setAddIcon();
 render();
 loadSaved();

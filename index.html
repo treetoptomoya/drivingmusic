@@ -84,7 +84,7 @@
   .fab.hi { background: var(--accent); color: var(--accent-ink); }   /* green until songs are loaded */
   .fab.on { background: var(--accent); color: var(--accent-ink); }
   .fab:active { transform: scale(.94); }
-  #add { -webkit-touch-callout: none; }
+  #add, #shuffle { -webkit-touch-callout: none; }
   #add.temp svg { stroke-dasharray: 3.2 2.8; }                     /* saving off: dashed = temporary */
   body.searching #shuffle, body.searching #add, body.searching #filterBtn { display: none; }
 
@@ -194,12 +194,10 @@
     color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px rgba(0,0,0,.35); pointer-events: none; }
   .t.l { left: 14px; }
   .t.r { right: 14px; }
-  /* press cover: hides the whole strip, then uncovers bottom → top over 0.4s.
-     Lift before it's gone = play/pause; once it's gone = scrubber mode. */
-  .cover { position: absolute; inset: 0; z-index: 2; background: #fff; pointer-events: none;
-    opacity: 0; transform-origin: top; transform: scaleY(1); }
-  @media (prefers-color-scheme: dark) { .cover { background: #000; } }
-  .scrub.holding .cover { opacity: 1; transform: scaleY(0); transition: transform .4s linear; }
+  /* press cover: the strip goes solid black while pressed, and disappears after 0.2s.
+     Lift while it's black = play/pause; once it's gone = scrubber mode. */
+  .cover { position: absolute; inset: 0; z-index: 2; background: #000; pointer-events: none; opacity: 0; }
+  .scrub.holding .cover { opacity: 1; }
 
   /* ---------- Little message (saving on/off) ---------- */
   .toast { position: fixed; left: 50%; bottom: calc(130px + env(safe-area-inset-bottom)); z-index: 10;
@@ -253,8 +251,8 @@
     <button class="fab" id="filterBtn" aria-label="Filter by artist">
       <svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/></svg>
     </button>
-    <button class="fab" id="shuffle" aria-label="Randomize">
-      <svg viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+    <button class="fab" id="shuffle" aria-label="Shuffle (hold to switch to Auto)">
+      <svg viewBox="0 0 24 24" id="modeIcon"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
     </button>
     <button class="fab" id="searchBtn" aria-label="Search">
       <svg viewBox="0 0 24 24" id="searchIcon"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -312,6 +310,8 @@ const PLAY = '<path d="M8 5v14l11-7z"/>';
 const PAUSE = '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
 const SEARCH_ICON = '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>';
 const CLOSE_ICON = '<path d="M6 6l12 12M18 6 6 18"/>';
+const SHUFFLE_ICON = '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>';
+const COMPASS_ICON = '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2.2 4.8-4.8 2.2 2.2-4.8z"/>';
 
 /* ---------- State ----------
    library : every song loaded  { id, title, name, artist, album, url, file, fname, dbKey }
@@ -324,7 +324,7 @@ const CLOSE_ICON = '<path d="M6 6l12 12M18 6 6 18"/>';
 const library = new Map();
 let cur = null, upNext = [], queue = [], history = [];
 let nextId = 1, nextKey = 1;
-let shuffle = false, searching = false, filtering = false, dragging = false;
+let shuffle = true, searching = false, filtering = false, dragging = false;
 const filter = new Set();
 const albums = new Map();
 const WINDOW = 10;    // the "next 10" at the bottom of the queue
@@ -332,8 +332,9 @@ const RECENT = 10;    // songs played this recently can't be drawn into the next
 
 const song = id => library.get(id);
 // Files named like 01C_ハルジオン_YOASOBI: album number (2 digits) + track letter _ title _ artist.
+// Extra discs put a Z in front of the letter: disc 2 = ZA, ZB…, disc 3 = ZZA… (a lone Z is still track 26).
 // Anything else is shown as-is, with no artist.
-const FORMAT = /^(\d{2})([A-Z])_(.+)_([^_]+)$/;
+const FORMAT = /^(\d{2})(Z*[A-Z])_(.+)_([^_]+)$/;
 function parseName(title) {
   const m = title.match(FORMAT);
   if (!m || !m[3].trim() || !m[4].trim()) return null;
@@ -341,7 +342,26 @@ function parseName(title) {
 }
 // Album mode: at least one album picked in the filter → songs play in album order, numbers shown
 const albumMode = () => albums.size > 0;
-const trackNo = s => s.letter ? s.letter.charCodeAt(0) - 64 : null;   // A=1, B=2 …
+// Track number carries on across discs: disc 2 starts after the last disc-1 track you have, and so on.
+// (Gaps in the numbers = songs you haven't got.)
+const discOf = s => s.letter.length;                                   // B = disc 1, ZB = disc 2, ZZB = disc 3
+const posOf = s => s.letter.charCodeAt(s.letter.length - 1) - 64;      // A=1, B=2 … (last letter)
+function discEnd(s, disc) {                // number of the last track you have on discs 1..disc of this album
+  let end = 0;
+  for (let d = 1; d <= disc; d++) {
+    let top = 0;
+    library.forEach(o => {
+      if (o.letter && o.album === s.album && o.artist === s.artist && discOf(o) === d) top = Math.max(top, posOf(o));
+    });
+    end += top;
+  }
+  return end;
+}
+function trackNo(s) {
+  if (!s.letter) return null;
+  const d = discOf(s);
+  return (d > 1 ? discEnd(s, d - 1) : 0) + posOf(s);
+}
 const cmpStr = (a, b) => (a == null) - (b == null) || (a < b ? -1 : a > b ? 1 : 0);   // missing values last
 // Album order: artists in the order they were tapped, then album number, then track letter
 function cmpAlbum(a, b) {
@@ -474,9 +494,11 @@ function addSongs(items, save) {
     return id;
   });
   if (save && saving) saveSongs(ids);
+  if (!albumMode()) shuffleArr(ids);        // so the first song isn't always the first file
   if (!cur) { setCurrent({ id: ids.shift(), up: false }, false); }
-  queue.push(...ids);                       // new songs go to the far end (top of the list)
+  queue.push(...ids);
   if (albumMode()) arrangeAlbum(true);      // slot new album songs into their place in the order
+  else reshuffleAll();                      // adding songs (or opening the page) shuffles everything
   if (filtering) renderChips();
   render();
 }
@@ -712,11 +734,38 @@ $('searchBtn').onclick = () => {
 $('q').oninput = () => { render(); list.scrollTop = 0; };
 
 /* ---------- Randomize ---------- */
-$('shuffle').onclick = () => {
-  shuffle = !shuffle;
-  $('shuffle').classList.toggle('on', shuffle);
-  if (shuffle && !albumMode()) reshuffleAll();   // an album pick keeps album order
-  render();
+/* ---------- Shuffle / Auto mode ----------
+   Shuffle is the default. Hold the button = switch Shuffle ↔ Auto (remembered).
+   Tap in Shuffle = shuffle again.  Tap in Auto = restart Auto (for now just a message).
+   Auto plays the same as Shuffle until the picking algorithm exists.
+   An album picked in the filter overrides both and plays in order. */
+let mode = 'shuffle';
+try { if (localStorage.getItem('playMode') === 'auto') mode = 'auto'; } catch (_) {}
+function setModeIcon() {
+  const auto = mode === 'auto';
+  $('modeIcon').innerHTML = auto ? COMPASS_ICON : SHUFFLE_ICON;
+  $('shuffle').setAttribute('aria-label', auto ? 'Auto (hold to switch to Shuffle)' : 'Shuffle (hold to switch to Auto)');
+}
+const modeBtn = $('shuffle');
+let modeTimer = null, modeHeld = false;
+modeBtn.addEventListener('pointerdown', () => {
+  modeHeld = false; clearTimeout(modeTimer);
+  modeTimer = setTimeout(() => {
+    modeHeld = true;
+    mode = mode === 'auto' ? 'shuffle' : 'auto';
+    try { localStorage.setItem('playMode', mode); } catch (_) {}
+    setModeIcon();
+    toast(mode === 'auto' ? 'Auto mode — under development, plays like Shuffle for now' : 'Shuffle mode');
+  }, 550);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(t => modeBtn.addEventListener(t, () => clearTimeout(modeTimer)));
+modeBtn.addEventListener('contextmenu', e => e.preventDefault());
+modeBtn.onclick = () => {
+  if (modeHeld) { modeHeld = false; return; }
+  if (mode === 'auto') { toast('Auto mode — under development'); return; }
+  if (albumMode()) { toast('Album playing in order — clear it to shuffle'); return; }
+  reshuffleAll(); render(); list.scrollTop = list.scrollHeight;
+  toast('Shuffled');
 };
 
 /* ---------- Artist + album filter ---------- */
@@ -822,9 +871,9 @@ function paint(t) {
 audio.ontimeupdate = () => { if (!dragging) paint(audio.currentTime); updatePosition(); };
 audio.onloadedmetadata = () => paint(0);
 
-// Tap = play/pause.  Move > 8px = scrub straight away.  Hold still 0.4s (cover fully gone) = scrub.
+// Tap = play/pause.  Move > 8px = scrub straight away.  Hold still 0.2s (black cover gone) = scrub.
 // Once scrubbing, there's no going back to play/pause for that press.
-const track = $('track'), TAP_MOVE = 8, HOLD_MS = 400;
+const track = $('track'), TAP_MOVE = 8, HOLD_MS = 200;
 let press = null;   // { id, x0, x, mode: 'wait' | 'scrub' | 'none', timer }
 function ratio(x) { const r = track.getBoundingClientRect(); return Math.min(1, Math.max(0, (x - r.left) / r.width)); }
 function toScrub() {
@@ -844,7 +893,6 @@ track.addEventListener('pointerdown', e => {
   if (e.button > 0 || press || !cur) return;
   try { track.setPointerCapture(e.pointerId); } catch (_) {}
   press = { id: e.pointerId, x0: e.clientX, x: e.clientX, mode: 'wait' };
-  void track.offsetWidth;                   // restart the uncover animation from fully covered
   track.classList.add('holding');
   press.timer = setTimeout(toScrub, HOLD_MS);
 });
@@ -1121,6 +1169,7 @@ $('npPlay').onclick = toggle;
 $('npNext').onclick = next;
 
 setAddIcon();
+setModeIcon();
 render();
 loadSaved();
 </script>

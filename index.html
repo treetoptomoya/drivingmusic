@@ -578,7 +578,10 @@ function addSongs(items, save) {
 
 /* ---------- Playback core ---------- */
 // Phone songs play straight away. Mac songs play once downloaded (usually already done in advance).
+// A Mac song that isn't meant to play yet (the first song when the page opens) isn't downloaded
+// until play is pressed.
 let loadToken = 0, macFails = 0;
+let loadedId = null, loadedUrl = null;      // the song whose sound is actually in the player
 function setCurrent(c, autoplay) {
   cur = c;
   const s = song(c.id), token = ++loadToken;
@@ -588,6 +591,7 @@ function setCurrent(c, autoplay) {
   if (!s.mac) return setSrc(s.url, autoplay);
   const ready = macUrl(c.id);
   if (ready) return setSrc(ready, autoplay);
+  if (!autoplay) { macTidy(); return; }      // wait for play before downloading anything
   macFetch(c.id).then(url => {
     if (token !== loadToken) return;          // something else was picked meanwhile
     macFails = 0;
@@ -600,7 +604,9 @@ function setCurrent(c, autoplay) {
   });
 }
 function setSrc(url, autoplay) {
+  audio.loop = false;                         // in case the silent starter was looping
   audio.src = url;
+  loadedId = cur ? cur.id : null; loadedUrl = url;
   if (mirror.src !== url) mirror.src = url;   // the silent copy the waveform listens to
   if (autoplay) audio.play().catch(() => {});
   macTidy();                                  // keep only previous / current / next downloaded
@@ -677,8 +683,33 @@ function prev() {
 }
 function toggle() {
   if (!cur) return;
+  if (loadedId !== cur.id) return startPending();
   if (audio.paused) audio.play().catch(() => {}); else audio.pause();
 }
+function play() {                           // lock-screen ▶
+  if (!cur) return;
+  if (loadedId !== cur.id) return startPending();
+  audio.play().catch(() => {});
+}
+// First press of play on a Mac song that hasn't been downloaded yet.
+// iPhone only lets sound start from a tap, so a silent sound starts now (inside the tap)
+// and the real song takes over as soon as it has arrived.
+function startPending() {
+  audio.loop = true;
+  audio.src = SILENT;
+  loadedUrl = SILENT;
+  audio.play().catch(() => {});
+  setCurrent(cur, true);
+}
+const SILENT = (() => {                     // 0.1 s of silence as a tiny WAV file
+  const n = 4410, b = new ArrayBuffer(44 + n * 2), v = new DataView(b);
+  const w = (o, s) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 44100, true); v.setUint32(28, 88200, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+})();
 
 /* ---------- Actions from the list ---------- */
 // Tapping a song in the next 10 leaves the other 9 alone (the song above slides down to fill the gap).
@@ -1025,7 +1056,7 @@ function updateSession() {
   // Clearing the seek handlers makes iOS show ⏮ / ⏭ instead of "10 seconds" buttons
   set('seekbackward', null);
   set('seekforward', null);
-  set('play', () => audio.play().catch(() => {}));
+  set('play', play);
   set('pause', () => audio.pause());
   set('previoustrack', prev);               // start of song, or previous song if < 3s in
   set('nexttrack', next);
@@ -1045,7 +1076,7 @@ const WF = {
   barWidth: 100, minBar: 2, curve: [2, 4, 21, 85, 100]     // E, D, C, B, A
 };
 const WF_COLOURS = [                                        // tap the squircle to cycle
-  { bar: '#a0e198', tip: '#36ba71', bg: '#94e596' },        // 1 Default (green)
+  { bar: '#a0e198', tip: '#36ba71', bg: null },             // 1 Default (green): no background, just the bars
   { bar: '#003312', tip: '#091b04', bg: '#000000' },        // 2 Dark
   { bar: '#333333', tip: '#000000', bg: '#cfcfcf' },        // 3 Grey
 ];
@@ -1133,8 +1164,8 @@ function wfPaint(b) {
   const { c, ctx } = b, w = c.width, h = c.height, dpr = window.devicePixelRatio || 1;
   if (!w || !h) return;
   const col = WF_COLOURS[wfColour];
-  ctx.fillStyle = col.bg;
-  ctx.fillRect(0, 0, w, h);
+  if (col.bg) { ctx.fillStyle = col.bg; ctx.fillRect(0, 0, w, h); }
+  else ctx.clearRect(0, 0, w, h);                           // transparent: the page shows through
   const grad = ctx.createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0, col.tip); grad.addColorStop(0.5, col.bar); grad.addColorStop(1, col.tip);
   ctx.fillStyle = grad;
@@ -1269,8 +1300,10 @@ $('npNext').onclick = next;
 
 /* ---------- Mac songs (the music server on the Mac mini, reached through Tailscale) ----------
    On opening (and when you come back to the app) the player gets the Mac's song list: names only.
-   A song is downloaded just before it plays; the next one downloads while the current one plays.
-   Only the previous, current and next downloads are kept. Nothing from the Mac is stored on the phone. */
+   Nothing downloads when the page opens: a song is downloaded when you press play or skip to it.
+   The next one downloads 30 s into the current one (see prefetchNext).
+   Only the previous, current and next downloads are kept; anything else is stopped or deleted at once.
+   Nothing from the Mac is stored on the phone. */
 let macAddr = '';
 try { macAddr = localStorage.getItem('macAddr') || ''; } catch (_) {}
 let macState = 'none', macBadAt = 0, macLastLoad = 0, macLoading = null, macCount = 0;
@@ -1318,12 +1351,14 @@ function macLoad(force) {
   return macLoading;
 }
 function macUrl(id) { const c = macCache.get(id); return c && c.url; }
+// Each download can be stopped part-way: a song that's no longer needed stops downloading at once.
 function macFetch(id) {
   let c = macCache.get(id);
   if (c) return c.promise;
   const s = song(id);
-  c = {};
-  c.promise = fetchWithin(macAddr + '/song?f=' + encodeURIComponent(s.mac), 120000)
+  c = { ctl: new AbortController() };
+  const limit = setTimeout(() => c.ctl.abort(), 120000);
+  c.promise = fetch(macAddr + '/song?f=' + encodeURIComponent(s.mac), { signal: c.ctl.signal })
     .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
     .then(b => {
       if (macCache.get(id) !== c) throw new Error('no longer needed');
@@ -1331,7 +1366,8 @@ function macFetch(id) {
       macSetState('ok');
       return c.url;
     })
-    .catch(e => { if (macCache.get(id) === c) macCache.delete(id); throw e; });
+    .catch(e => { if (macCache.get(id) === c) macCache.delete(id); throw e; })
+    .finally(() => clearTimeout(limit));
   macCache.set(id, c);
   return c.promise;
 }
@@ -1340,6 +1376,7 @@ function macDrop(id) {
   if (!c) return;
   macCache.delete(id);
   if (c.url) URL.revokeObjectURL(c.url);
+  else c.ctl.abort();                       // still downloading: stop it now
 }
 // The song that will play after the current one (same choice next() makes)
 function upcomingId() {
@@ -1353,17 +1390,29 @@ function macTidy() {
   const keep = new Set();
   if (cur) keep.add(cur.id);
   const h = history[history.length - 1];
-  if (h) keep.add(h.id);                          // ⏮ stays instant
+  if (h && macUrl(h.id)) keep.add(h.id);          // ⏮ stays instant — only if it finished downloading
   const n = upcomingId();
   if (n != null) keep.add(n);
   [...macCache.keys()].forEach(id => { if (!keep.has(id)) macDrop(id); });
 }
+// The next song downloads only once the current one has played 30 s
+// (short songs under 45 s: 15 s before the end), and only after the next song
+// has stayed the same for 3 s — so tapping shuffle a few times costs nothing.
+const NEXT_AFTER = 30, NEXT_SHORT = 45, NEXT_BEFORE_END = 15, NEXT_SETTLE = 3000;
+let nextSeen = null, nextSeenAt = 0;
+function prefetchDue() {
+  const d = audio.duration, t = audio.currentTime;
+  if (!cur || loadedId !== cur.id || !isFinite(d) || !d) return false;
+  return t >= (d < NEXT_SHORT ? Math.max(0, d - NEXT_BEFORE_END) : NEXT_AFTER);
+}
 function prefetchNext() {
   const n = upcomingId();
-  if (n == null) return;
+  if (n !== nextSeen) { nextSeen = n; nextSeenAt = Date.now(); }
+  if (n == null || !prefetchDue() || Date.now() - nextSeenAt < NEXT_SETTLE) return;
   const s = song(n);
   if (s && s.mac && !macCache.has(n) && playable(n)) macFetch(n).catch(() => {});
 }
+audio.addEventListener('timeupdate', prefetchNext);   // checked a few times a second while playing
 document.addEventListener('visibilitychange', () => { if (!document.hidden) macLoad().catch(() => {}); });
 
 /* ---------- Settings: hold the mini waveform to open, swipe down to close ---------- */

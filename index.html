@@ -154,6 +154,38 @@
   .wfmini { flex: none; width: 46px; height: 46px; border: 0; padding: 0; overflow: hidden; cursor: pointer;
     background: none; -webkit-touch-callout: none; }
   .wfmini canvas, .wfbig canvas { width: 100%; height: 100%; display: block; }
+  .wfmini { transition: transform .5s ease; }
+  .wfmini.holding { transform: scale(.86); }          /* shrinks while held: settings opening */
+
+  /* ---------- Settings: hold the mini waveform to open, swipe down to close ---------- */
+  .settings { position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column;
+    background: var(--bg); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    transform: translateY(100%); visibility: hidden; transition: transform .3s cubic-bezier(.2,.8,.2,1), visibility 0s .3s;
+    touch-action: none; }
+  .settings.open { transform: none; visibility: visible; transition: transform .3s cubic-bezier(.2,.8,.2,1); }
+  .setGrab { width: 40px; height: 5px; border-radius: 3px; background: var(--muted); opacity: .4; margin: 8px auto 0; }
+  .setHead { display: flex; align-items: center; justify-content: space-between; padding: 6px 14px 6px 22px; }
+  .setTitle { font-size: 22px; font-weight: 700; }
+  .macBtn { position: relative; width: 52px; height: 52px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+    display: grid; place-items: center; background: var(--pill); color: var(--text); }
+  .macBtn svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round; }
+  .macBtn:active { transform: scale(.93); }
+  .macDot { position: absolute; top: 9px; right: 9px; width: 11px; height: 11px; border-radius: 50%;
+    background: #8f978f; box-shadow: 0 0 0 2px var(--pill); }
+  .macDot.ok { background: #1ed760; } .macDot.bad { background: #e5484d; }
+  .macBox { display: none; margin: 10px 14px 0; padding: 14px; border-radius: 20px; background: var(--surface); }
+  .macBox.show { display: block; }
+  .macBox label { display: block; font-size: 13px; color: var(--muted); margin: 0 4px 8px; }
+  .macRow { display: flex; gap: 8px; }
+  .macRow input { flex: 1; min-width: 0; height: 46px; border-radius: 23px; border: 0; padding: 0 16px;
+    background: var(--pill); color: var(--text); font-size: 15px; outline: none;
+    -webkit-user-select: text; user-select: text; }
+  .macRow button { flex: none; height: 46px; padding: 0 18px; border-radius: 23px; border: 0; cursor: pointer;
+    background: var(--text); color: var(--bg); font-size: 15px; font-weight: 600; }
+  .macRow button:active { transform: scale(.95); }
+  .macMsg { min-height: 20px; margin: 10px 4px 0; font-size: 14px; color: var(--muted); }
+  .setBody { flex: 1; }
 
   /* ---------- Now playing screen ----------
      .np holds the bar (top) + the screen under it. Closed: pushed down so only the bar shows.
@@ -297,6 +329,28 @@
   <div class="cover"></div>
 </section>
 
+<!-- Settings: hold the mini waveform to open, swipe down to close -->
+<div class="settings" id="settings" aria-hidden="true">
+  <div class="setGrab"></div>
+  <div class="setHead">
+    <span class="setTitle">Settings</span>
+    <button class="macBtn" id="macBtn" aria-label="Mac connection">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+      <i class="macDot" id="macDot"></i>
+    </button>
+  </div>
+  <div class="macBox" id="macBox">
+    <label for="macAddr">Mac address (from Tailscale)</label>
+    <div class="macRow">
+      <input id="macAddr" type="url" inputmode="url" placeholder="https://….ts.net" autocomplete="off"
+        autocorrect="off" autocapitalize="off" spellcheck="false">
+      <button id="macConnect">Connect</button>
+    </div>
+    <div class="macMsg" id="macMsg"></div>
+  </div>
+  <div class="setBody"></div>
+</div>
+
 <div class="toast" id="toast"></div>
 <audio id="audio" preload="auto" playsinline></audio>
 
@@ -322,6 +376,9 @@ const COMPASS_ICON = '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2.2 4.8-
    filter  : artists picked with the filter button (empty = show everything)
    albums  : per picked artist, the album numbers picked (none = all their songs)   */
 const library = new Map();
+// file name (no folder, one Unicode form) → song id: how "same song on phone and Mac" is spotted
+const byName = new Map();
+const nameKey = n => String(n).split('/').pop().normalize('NFC');
 let cur = null, upNext = [], queue = [], history = [];
 let nextId = 1, nextKey = 1;
 let shuffle = true, searching = false, filtering = false, dragging = false;
@@ -436,7 +493,7 @@ function tx(mode, fn) {
   }));
 }
 function saveSongs(ids) {
-  const todo = ids.map(song).filter(s => s && s.dbKey == null);
+  const todo = ids.map(song).filter(s => s && s.file && s.dbKey == null);   // Mac songs have no file: never saved
   if (!todo.length) return;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   tx('readwrite', store => {
@@ -484,16 +541,32 @@ $('file').onchange = e => {
   e.target.value = '';
   addSongs(files.map(f => ({ id: nextId++, name: f.name, file: f })), true);
 };
+// items: phone songs { id, name, file, dbKey } or Mac songs { id, name, mac } (mac = its path on the Mac)
 function addSongs(items, save) {
   if (!items.length) return;
-  const ids = items.map(({ id, name, file, dbKey = null }) => {
+  const ids = [], upgraded = [];
+  items.forEach(({ id, name, file = null, dbKey = null, mac = null }) => {
+    const key = nameKey(name);
+    const twin = byName.get(key);
+    if (twin != null && song(twin)) {
+      const t = song(twin);
+      // Same file name already here. Phone copy wins: a phone file replaces a Mac song in place.
+      if (file && t.mac) {
+        macDrop(twin);
+        Object.assign(t, { file, url: URL.createObjectURL(file), mac: null, dbKey });
+        upgraded.push(twin);
+      }
+      return;                                // otherwise it's already in the library: skip
+    }
     const title = name.replace(/\.[^.]+$/, '');
     const p = parseName(title);
     library.set(id, { id, title, name: p ? p.name : title, artist: p ? p.artist : null, album: p ? p.album : null,
-      letter: p ? p.letter : null, url: URL.createObjectURL(file), file, fname: name, dbKey });
-    return id;
+      letter: p ? p.letter : null, url: file ? URL.createObjectURL(file) : null, file, fname: name, dbKey, mac });
+    byName.set(key, id);
+    ids.push(id);
   });
-  if (save && saving) saveSongs(ids);
+  if (save && saving) saveSongs([...ids, ...upgraded]);
+  if (!ids.length) { if (upgraded.length) render(); return; }
   if (!albumMode()) shuffleArr(ids);        // so the first song isn't always the first file
   if (!cur) { setCurrent({ id: ids.shift(), up: false }, false); }
   queue.push(...ids);
@@ -504,15 +577,34 @@ function addSongs(items, save) {
 }
 
 /* ---------- Playback core ---------- */
+// Phone songs play straight away. Mac songs play once downloaded (usually already done in advance).
+let loadToken = 0, macFails = 0;
 function setCurrent(c, autoplay) {
   cur = c;
-  const s = song(c.id);
-  audio.src = s.url;
-  if (mirror.src !== s.url) mirror.src = s.url;   // the silent copy the waveform listens to
+  const s = song(c.id), token = ++loadToken;
   fillName($('title'), s);
   $('npTitle').textContent = s.artist ? s.name : s.title;
-  if (autoplay) audio.play().catch(() => {});
   updateSession();
+  if (!s.mac) return setSrc(s.url, autoplay);
+  const ready = macUrl(c.id);
+  if (ready) return setSrc(ready, autoplay);
+  macFetch(c.id).then(url => {
+    if (token !== loadToken) return;          // something else was picked meanwhile
+    macFails = 0;
+    setSrc(url, autoplay);
+  }).catch(() => {
+    if (token !== loadToken) return;
+    macSetState('bad');
+    if (autoplay && ++macFails < 3) { toast("Can't reach the Mac — skipping its songs"); next(); }
+    else { audio.pause(); toast("Can't reach the Mac"); }
+  });
+}
+function setSrc(url, autoplay) {
+  audio.src = url;
+  if (mirror.src !== url) mirror.src = url;   // the silent copy the waveform listens to
+  if (autoplay) audio.play().catch(() => {});
+  macTidy();                                  // keep only previous / current / next downloaded
+  prefetchNext();
 }
 // The song that was playing is done: remember it, and cycle it to the end of the queue (top of the list).
 function retireCurrent() {
@@ -556,12 +648,18 @@ function inWindow(j) {
 function next() {
   if (!cur) return;
   retireCurrent();
+  while (upNext.length && !playable(upNext[0].id)) upNext.shift();   // Mac unreachable: drop its Up next songs
   if (upNext.length) setCurrent({ id: upNext.shift().id, up: true }, true);
-  else if (queue.length) {
-    const j = Math.max(0, firstVisible());   // nothing matches the filter? just take the next one
+  else {
+    let j = queue.findIndex(id => visible(id) && playable(id));
+    if (j < 0) j = queue.findIndex(playable);   // nothing matches the filter? just take the next one
+    if (j < 0) {                                // nothing playable at all: undo and stop
+      const h = history.pop();
+      if (h && !h.up) queue.pop();
+      audio.pause(); render(); return;
+    }
     setCurrent({ id: queue.splice(j, 1)[0], up: false }, true);
   }
-  else { history.pop(); render(); return; }   // nothing to play
   if (shuffle && !albumMode()) redraw();
   render();
 }
@@ -680,6 +778,7 @@ function swipeable(r, id) {
 }
 
 function render() {
+  macTidy(); prefetchNext();                 // the queue may have changed: keep the right Mac song ready
   const fromBottom = list.scrollHeight - list.scrollTop;   // keep the user's scroll spot
   const first = list.children.length === 0;
   list.innerHTML = '';
@@ -1168,10 +1267,209 @@ $('npPrev').onclick = prev;
 $('npPlay').onclick = toggle;
 $('npNext').onclick = next;
 
+/* ---------- Mac songs (the music server on the Mac mini, reached through Tailscale) ----------
+   On opening (and when you come back to the app) the player gets the Mac's song list: names only.
+   A song is downloaded just before it plays; the next one downloads while the current one plays.
+   Only the previous, current and next downloads are kept. Nothing from the Mac is stored on the phone. */
+let macAddr = '';
+try { macAddr = localStorage.getItem('macAddr') || ''; } catch (_) {}
+let macState = 'none', macBadAt = 0, macLastLoad = 0, macLoading = null, macCount = 0;
+const macCache = new Map();     // song id → { promise, url }
+
+function cleanAddr(v) {         // accepts "name.ts.net", "https://name.ts.net/", "…/list"
+  v = String(v || '').trim();
+  if (!v) return '';
+  if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
+  return v.replace(/\/list\/?$/i, '').replace(/\/+$/, '');
+}
+function macSetState(st) {      // none | unknown | ok | bad  → the dot on the Mac symbol
+  macState = st;
+  if (st === 'bad') macBadAt = Date.now();
+  if (st === 'ok') macFails = 0;
+  $('macDot').className = 'macDot' + (st === 'ok' ? ' ok' : st === 'bad' ? ' bad' : '');
+}
+// Mac songs are skipped for a minute after the Mac fails to answer, then tried again
+function playable(id) {
+  const s = song(id);
+  return !!s && (!s.mac || macState !== 'bad' || Date.now() - macBadAt > 60000);
+}
+function fetchWithin(url, ms, opts = {}) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  return fetch(url, { ...opts, signal: ctl.signal }).finally(() => clearTimeout(t));
+}
+function macLoad(force) {
+  if (!macAddr) { macSetState('none'); return Promise.resolve(0); }
+  if (macLoading) return macLoading;
+  if (!force && Date.now() - macLastLoad < 30000) return Promise.resolve(macCount);
+  macLastLoad = Date.now();
+  const addr = macAddr;
+  macLoading = fetchWithin(addr + '/list', 10000, { cache: 'no-store' })
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(data => {
+      if (addr !== macAddr) return 0;
+      const songs = (data && data.songs) || [];
+      macCount = songs.length;
+      macSetState('ok');
+      addSongs(songs.map(x => ({ id: nextId++, name: nameKey(x.f), mac: x.f })), false);
+      return macCount;
+    })
+    .catch(e => { if (addr === macAddr) macSetState('bad'); throw e; })
+    .finally(() => { macLoading = null; });
+  return macLoading;
+}
+function macUrl(id) { const c = macCache.get(id); return c && c.url; }
+function macFetch(id) {
+  let c = macCache.get(id);
+  if (c) return c.promise;
+  const s = song(id);
+  c = {};
+  c.promise = fetchWithin(macAddr + '/song?f=' + encodeURIComponent(s.mac), 120000)
+    .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+    .then(b => {
+      if (macCache.get(id) !== c) throw new Error('no longer needed');
+      c.url = URL.createObjectURL(b);
+      macSetState('ok');
+      return c.url;
+    })
+    .catch(e => { if (macCache.get(id) === c) macCache.delete(id); throw e; });
+  macCache.set(id, c);
+  return c.promise;
+}
+function macDrop(id) {
+  const c = macCache.get(id);
+  if (!c) return;
+  macCache.delete(id);
+  if (c.url) URL.revokeObjectURL(c.url);
+}
+// The song that will play after the current one (same choice next() makes)
+function upcomingId() {
+  const u = upNext.find(x => playable(x.id));
+  if (u) return u.id;
+  let id = queue.find(i => visible(i) && playable(i));
+  if (id == null) id = queue.find(playable);
+  return id;
+}
+function macTidy() {
+  const keep = new Set();
+  if (cur) keep.add(cur.id);
+  const h = history[history.length - 1];
+  if (h) keep.add(h.id);                          // ⏮ stays instant
+  const n = upcomingId();
+  if (n != null) keep.add(n);
+  [...macCache.keys()].forEach(id => { if (!keep.has(id)) macDrop(id); });
+}
+function prefetchNext() {
+  const n = upcomingId();
+  if (n == null) return;
+  const s = song(n);
+  if (s && s.mac && !macCache.has(n) && playable(n)) macFetch(n).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) macLoad().catch(() => {}); });
+
+/* ---------- Settings: hold the mini waveform to open, swipe down to close ---------- */
+const settings = $('settings');
+let setOpen = false;
+function openSettings() {
+  setOpen = true;
+  settings.style.transform = '';
+  settings.classList.add('open');
+  settings.setAttribute('aria-hidden', 'false');
+  $('macAddr').value = macAddr;
+  $('macMsg').textContent = macState === 'ok' ? `Connected · ${macCount} songs`
+    : macState === 'bad' ? "Can't reach the Mac" : '';
+}
+function closeSettings() {
+  setOpen = false;
+  $('macAddr').blur();
+  settings.style.transition = '';
+  settings.style.transform = '';
+  settings.classList.remove('open');
+  settings.setAttribute('aria-hidden', 'true');
+}
+// hold (½ s, finger still) opens settings; any movement is a drag of the bar instead
+const wfm = $('wfMini');
+let setHold = null;
+function cancelHold() {
+  if (setHold) clearTimeout(setHold.t);
+  setHold = null;
+  wfm.classList.remove('holding');
+}
+wfm.addEventListener('pointerdown', e => {
+  if (npOpen || e.button > 0) return;
+  cancelHold();
+  wfm.classList.add('holding');
+  setHold = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t: setTimeout(() => { cancelHold(); openSettings(); }, 500) };
+});
+wfm.addEventListener('pointermove', e => {
+  if (setHold && e.pointerId === setHold.id &&
+      (Math.abs(e.clientX - setHold.x0) >= 8 || Math.abs(e.clientY - setHold.y0) >= 8)) cancelHold();
+});
+['pointerup', 'pointercancel'].forEach(t => wfm.addEventListener(t, cancelHold));
+
+let setDrag = null;
+settings.addEventListener('pointerdown', e => {
+  if (e.button > 0 || e.target.closest('input, button')) return;
+  setDrag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, mode: '?', lastY: e.clientY, lastT: e.timeStamp, v: 0, dy: 0 };
+});
+settings.addEventListener('pointermove', e => {
+  const d = setDrag;
+  if (!d || e.pointerId !== d.id) return;
+  const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+  if (d.mode === '?') {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+    if (dy <= 0 || Math.abs(dx) >= Math.abs(dy)) { d.mode = 'no'; return; }   // only downward drags
+    d.mode = 'y';
+    settings.style.transition = 'none';
+    try { settings.setPointerCapture(d.id); } catch (_) {}
+  }
+  if (d.mode !== 'y') return;
+  const dt = e.timeStamp - d.lastT;
+  if (dt > 0) d.v = (e.clientY - d.lastY) / dt;
+  d.lastY = e.clientY; d.lastT = e.timeStamp; d.dy = Math.max(0, dy);
+  settings.style.transform = `translateY(${d.dy}px)`;
+});
+function setDragEnd(e) {
+  const d = setDrag;
+  if (!d || e.pointerId !== d.id) return;
+  setDrag = null;
+  if (d.mode !== 'y') return;
+  if (e.timeStamp - d.lastT > 100) d.v = 0;        // finger stopped before lifting: not a flick
+  const close = e.type === 'pointerup' && (d.v > 0.5 || d.dy > settings.offsetHeight / 4);
+  if (close) return closeSettings();
+  settings.style.transition = '';
+  settings.style.transform = '';                   // not far enough: spring back
+}
+settings.addEventListener('pointerup', setDragEnd);
+settings.addEventListener('pointercancel', setDragEnd);
+
+// Mac symbol: show / hide the address box
+$('macBtn').onclick = () => {
+  const box = $('macBox'), show = !box.classList.contains('show');
+  box.classList.toggle('show', show);
+  if (show && !macAddr) $('macAddr').focus();
+};
+async function macConnect() {
+  const v = cleanAddr($('macAddr').value);
+  $('macAddr').value = v;
+  macAddr = v;
+  try { v ? localStorage.setItem('macAddr', v) : localStorage.removeItem('macAddr'); } catch (_) {}
+  if (!v) { macSetState('none'); $('macMsg').textContent = 'No Mac address saved'; return; }
+  $('macMsg').textContent = 'Checking…';
+  try {
+    const n = await macLoad(true);
+    $('macMsg').textContent = `Connected · ${n} songs`;
+  } catch (_) {
+    $('macMsg').textContent = "Can't reach the Mac — is Tailscale on?";
+  }
+}
+$('macConnect').onclick = macConnect;
+$('macAddr').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); macConnect(); } });
+
 setAddIcon();
 setModeIcon();
+macSetState(macAddr ? 'unknown' : 'none');
 render();
-loadSaved();
+loadSaved().then(() => macLoad(true)).catch(() => {});
 </script>
 </body>
 </html>

@@ -55,9 +55,9 @@
   .row:active { background: var(--line); }
   .row .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .row.up { background: var(--upnext); }
-  /* artist after the song name, for files named like 01C_Title_Artist */
+  /* artist(s) after the song name, from library.csv */
   .art { color: var(--accent); font-size: .86em; font-weight: 500; margin-left: .55em; }
-  /* track number (A=1, B=2 …) shown before the name while an album is picked */
+  /* track number shown before the name while an album is picked */
   .no { color: var(--muted); font-size: .9em; font-weight: 500; margin-right: .5em;
     font-variant-numeric: tabular-nums; }
   .label { padding: 10px 18px 4px; font-size: 12px; color: var(--muted); }
@@ -368,13 +368,14 @@ const SHUFFLE_ICON = '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"
 const COMPASS_ICON = '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2.2 4.8-4.8 2.2 2.2-4.8z"/>';
 
 /* ---------- State ----------
-   library : every song loaded  { id, title, name, artist, album, url, file, fname, dbKey }
+   library : every song loaded  { id, title, code, name, artists, album, albumName, track, url, file, fname, dbKey }
    cur     : playing song  { id, up }  (up = it's an Up next copy)
    upNext  : copies waiting to play first   [{ key, id }]  (index 0 plays first)
    queue   : the cycling queue of song ids  (index 0 plays next)
    history : songs already heard, for ⏮      [{ id, up }]
    filter  : artists picked with the filter button (empty = show everything)
-   albums  : per picked artist, the album numbers picked (none = all their songs)   */
+   albums  : per picked artist, the album numbers picked (none = all their songs)
+   LIB     : library.csv from the Mac, code → { title, artists, album, albumName, track }   */
 const library = new Map();
 // file name (no folder, one Unicode form) → song id: how "same song on phone and Mac" is spotted
 const byName = new Map();
@@ -388,44 +389,69 @@ const WINDOW = 10;    // the "next 10" at the bottom of the queue
 const RECENT = 10;    // songs played this recently can't be drawn into the next 10
 
 const song = id => library.get(id);
-// Files named like 01C_ハルジオン_YOASOBI: album number (2 digits) + track letter _ title _ artist.
-// Extra discs put a Z in front of the letter: disc 2 = ZA, ZB…, disc 3 = ZZA… (a lone Z is still track 26).
-// Anything else is shown as-is, with no artist.
-const FORMAT = /^(\d{2})(Z*[A-Z])_(.+)_([^_]+)$/;
-function parseName(title) {
-  const m = title.match(FORMAT);
-  if (!m || !m[3].trim() || !m[4].trim()) return null;
-  return { album: m[1], letter: m[2], name: m[3].trim(), artist: m[4].trim() };
+/* ---------- Song info from library.csv ----------
+   Files are named like 222_朝靄.mp3: a 3-character code, then the title.
+   The code is looked up in library.csv for the title, artists, album and track.
+   A file that isn't in the library just shows its file name. */
+const NO_ARTIST = 'No artist';
+let LIB = new Map();
+function parseCsv(text) {                  // handles "quoted, fields" and "" inside quotes
+  text = String(text).replace(/^﻿/, '');
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
+      else f += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(f); f = ''; if (row.some(x => x !== '')) rows.push(row); row = [];
+    } else f += c;
+  }
+  row.push(f); if (row.some(x => x !== '')) rows.push(row);
+  return rows;
+}
+const num = v => { const n = parseInt(v, 10); return isNaN(n) ? null : n; };
+function setLibrary(text) {
+  const rows = parseCsv(text);
+  if (!rows.length) return false;
+  const h = rows[0].map(x => x.trim().toLowerCase()), col = (r, k) => (r[h.indexOf(k)] || '').trim();
+  if (h.indexOf('code') < 0) return false;
+  const map = new Map();
+  rows.slice(1).forEach(r => {
+    const code = col(r, 'code').normalize('NFC');
+    if (!code) return;
+    map.set(code, {
+      title: col(r, 'title').normalize('NFC'),
+      artists: col(r, 'artists').split(';').map(a => a.trim().normalize('NFC')).filter(Boolean),
+      album: num(col(r, 'album')), albumName: col(r, 'album_name'), track: num(col(r, 'track')),
+    });
+  });
+  LIB = map;
+  library.forEach(s => Object.assign(s, info(s.title)));   // songs already loaded get their info now
+  if (cur) { fillName($('title'), song(cur.id)); $('npTitle').textContent = song(cur.id).name; updateSession(); }
+  if (albumMode()) arrangeAlbum(true);
+  if (filtering) renderChips();
+  render();
+  return true;
+}
+function info(title) {
+  const m = title.normalize('NFC').match(/^([0-9a-z]{3})_(.+)$/), e = m && LIB.get(m[1]);
+  if (e) return { code: m[1], name: e.title || m[2], artists: e.artists, album: e.album, albumName: e.albumName, track: e.track };
+  return { code: null, name: title, artists: [], album: null, albumName: '', track: null };
 }
 // Album mode: at least one album picked in the filter → songs play in album order, numbers shown
 const albumMode = () => albums.size > 0;
-// Track number carries on across discs: disc 2 starts after the last disc-1 track you have, and so on.
-// (Gaps in the numbers = songs you haven't got.)
-const discOf = s => s.letter.length;                                   // B = disc 1, ZB = disc 2, ZZB = disc 3
-const posOf = s => s.letter.charCodeAt(s.letter.length - 1) - 64;      // A=1, B=2 … (last letter)
-function discEnd(s, disc) {                // number of the last track you have on discs 1..disc of this album
-  let end = 0;
-  for (let d = 1; d <= disc; d++) {
-    let top = 0;
-    library.forEach(o => {
-      if (o.letter && o.album === s.album && o.artist === s.artist && discOf(o) === d) top = Math.max(top, posOf(o));
-    });
-    end += top;
-  }
-  return end;
-}
-function trackNo(s) {
-  if (!s.letter) return null;
-  const d = discOf(s);
-  return (d > 1 ? discEnd(s, d - 1) : 0) + posOf(s);
-}
-const cmpStr = (a, b) => (a == null) - (b == null) || (a < b ? -1 : a > b ? 1 : 0);   // missing values last
-// Album order: artists in the order they were tapped, then album number, then track letter
+const cmpNum = (a, b) => (a == null) - (b == null) || (a || 0) - (b || 0);   // missing values last
+const artistKeys = s => s.artists.length ? s.artists : [NO_ARTIST];
+// Album order: artists in the order they were tapped, then album number, then track number
 function cmpAlbum(a, b) {
   const x = song(a), y = song(b), order = [...filter];
-  return order.indexOf(artistKey(x)) - order.indexOf(artistKey(y))
-    || cmpStr(x.album, y.album) || cmpStr(x.letter, y.letter)
-    || x.title.localeCompare(y.title, 'ja');
+  const rank = s => Math.min(...artistKeys(s).map(k => { const i = order.indexOf(k); return i < 0 ? 1e9 : i; }));
+  return rank(x) - rank(y) || cmpNum(x.album, y.album) || cmpNum(x.track, y.track)
+    || x.name.localeCompare(y.name, 'ja');
 }
 // Line the (filtered) queue up in album order, as a loop.
 // keepNext: the song due next stays next (used when adding files).
@@ -442,23 +468,25 @@ function arrangeAlbum(keepNext) {
   }
   queue = [...vis.slice(start), ...vis.slice(0, start), ...rest];
 }
-const artistKey = s => s.artist || 'Other';
+// A song shows if any of its artists is picked (and, if albums are picked for that artist, it's on one)
 function visible(id) {
   if (!filter.size) return true;
-  const s = song(id), a = artistKey(s);
-  if (!filter.has(a)) return false;
-  const al = albums.get(a);
-  return !al || al.has(s.album);
+  const s = song(id);
+  return artistKeys(s).some(a => {
+    if (!filter.has(a)) return false;
+    const al = albums.get(a);
+    return !al || al.has(s.album);
+  });
 }
-// Song name, then the artist in smaller green text
+// Song name, then the artist(s) in smaller green text
 function fillName(el, s) {
-  el.textContent = s.artist ? s.name : s.title;
-  if (albumMode() && s.letter) {
-    const n = document.createElement('span'); n.className = 'no'; n.textContent = trackNo(s);
+  el.textContent = s.name;
+  if (albumMode() && s.track != null) {
+    const n = document.createElement('span'); n.className = 'no'; n.textContent = s.track;
     el.insertBefore(n, el.firstChild);
   }
-  if (s.artist) {
-    const a = document.createElement('span'); a.className = 'art'; a.textContent = s.artist;
+  if (s.artists.length) {
+    const a = document.createElement('span'); a.className = 'art'; a.textContent = s.artists.join(', ');
     el.appendChild(a);
   }
 }
@@ -559,9 +587,8 @@ function addSongs(items, save) {
       return;                                // otherwise it's already in the library: skip
     }
     const title = name.replace(/\.[^.]+$/, '');
-    const p = parseName(title);
-    library.set(id, { id, title, name: p ? p.name : title, artist: p ? p.artist : null, album: p ? p.album : null,
-      letter: p ? p.letter : null, url: file ? URL.createObjectURL(file) : null, file, fname: name, dbKey, mac });
+    library.set(id, { id, title, ...info(title),
+      url: file ? URL.createObjectURL(file) : null, file, fname: name, dbKey, mac });
     byName.set(key, id);
     ids.push(id);
   });
@@ -586,7 +613,7 @@ function setCurrent(c, autoplay) {
   cur = c;
   const s = song(c.id), token = ++loadToken;
   fillName($('title'), s);
-  $('npTitle').textContent = s.artist ? s.name : s.title;
+  $('npTitle').textContent = s.name;
   updateSession();
   if (!s.mac) return setSrc(s.url, autoplay);
   const ready = macUrl(c.id);
@@ -819,7 +846,8 @@ function render() {
 
   if (searching) {
     const term = $('q').value.trim().toLowerCase();
-    const hits = [...library.values()].filter(s => s.title.toLowerCase().includes(term));
+    const hits = [...library.values()].filter(s =>
+      [s.name, s.title, ...s.artists, s.albumName].join(' ').toLowerCase().includes(term));
     if (!hits.length && library.size) { const l = document.createElement('div'); l.className = 'label'; l.textContent = 'No matches'; list.appendChild(l); }
     hits.forEach(s => list.appendChild(row(s, '', () => playById(s.id), [
       btn('＋', 'plus', () => addUp(s.id)),
@@ -926,10 +954,10 @@ function chip(text, count, on, fn, cls = '') {
 function renderChips() {
   const box = $('chips'), keep = box.scrollTop;
   const counts = new Map();
-  library.forEach(s => { const a = artistKey(s); counts.set(a, (counts.get(a) || 0) + 1); });
+  library.forEach(s => artistKeys(s).forEach(a => counts.set(a, (counts.get(a) || 0) + 1)));
   box.innerHTML = '';
   if (!counts.size) { box.innerHTML = '<span class="label">Add music first</span>'; return; }
-  const artists = [...counts.keys()].sort((a, b) => a.localeCompare(b, 'ja'));
+  const artists = [...counts.keys()].sort((a, b) => (a === NO_ARTIST) - (b === NO_ARTIST) || a.localeCompare(b, 'ja'));
   artists.forEach(a => box.appendChild(chip(a, counts.get(a), filter.has(a), () => {
     if (filter.has(a)) { filter.delete(a); albums.delete(a); } else filter.add(a);
     filterChanged();
@@ -940,15 +968,19 @@ function renderChips() {
     c.onclick = () => { filter.clear(); albums.clear(); filterChanged(); };
     box.appendChild(c);
   }
-  // For each picked artist: only the album numbers that actually exist in their files
+  // For each picked artist: their albums, by name, in album-number order
   artists.filter(a => filter.has(a)).forEach(a => {
-    const per = new Map();
-    library.forEach(s => { if (artistKey(s) === a && s.album) per.set(s.album, (per.get(s.album) || 0) + 1); });
+    const per = new Map();                   // album number → { n: songs, name }
+    library.forEach(s => {
+      if (s.album == null || !artistKeys(s).includes(a)) return;
+      const e = per.get(s.album) || { n: 0, name: s.albumName || String(s.album) };
+      e.n++; per.set(s.album, e);
+    });
     if (!per.size) return;
     const g = document.createElement('div'); g.className = 'group';
     const l = document.createElement('div'); l.className = 'glabel'; l.textContent = a; g.appendChild(l);
     const picked = albums.get(a);
-    [...per.keys()].sort().forEach(n => g.appendChild(chip(n, per.get(n), !!(picked && picked.has(n)), () => {
+    [...per.keys()].sort((x, y) => x - y).forEach(n => g.appendChild(chip(per.get(n).name, per.get(n).n, !!(picked && picked.has(n)), () => {
       let set = albums.get(a);
       if (!set) albums.set(a, set = new Set());
       set.has(n) ? set.delete(n) : set.add(n);
@@ -1051,8 +1083,8 @@ function updateSession() {
   if (!('mediaSession' in navigator) || !cur) return;
   const ms = navigator.mediaSession, s = song(cur.id);
   const set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) {} };
-  // recognised file name: song title + artist; otherwise just the file name
-  try { ms.metadata = new MediaMetadata(s.artist ? { title: s.name, artist: s.artist } : { title: s.title }); } catch (e) {}
+  // title, artist(s) and album from library.csv; otherwise just the file name
+  try { ms.metadata = new MediaMetadata(s.artists.length ? { title: s.name, artist: s.artists.join(', '), album: s.albumName || '' } : { title: s.name }); } catch (e) {}
   // Clearing the seek handlers makes iOS show ⏮ / ⏭ instead of "10 seconds" buttons
   set('seekbackward', null);
   set('seekforward', null);
@@ -1299,7 +1331,7 @@ $('npPlay').onclick = toggle;
 $('npNext').onclick = next;
 
 /* ---------- Mac songs (the music server on the Mac mini, reached through Tailscale) ----------
-   On opening (and when you come back to the app) the player gets the Mac's song list: names only.
+   On opening (and when you come back to the app) the player gets library.csv, then the Mac's song list.
    Nothing downloads when the page opens: a song is downloaded when you press play or skip to it.
    The next one downloads 30 s into the current one (see prefetchNext).
    Only the previous, current and next downloads are kept; anything else is stopped or deleted at once.
@@ -1336,7 +1368,15 @@ function macLoad(force) {
   if (!force && Date.now() - macLastLoad < 30000) return Promise.resolve(macCount);
   macLastLoad = Date.now();
   const addr = macAddr;
-  macLoading = fetchWithin(addr + '/list', 10000, { cache: 'no-store' })
+  // library.csv first (song info), then the song list. A missing library just means plain file names.
+  const lib = fetchWithin(addr + '/library', 10000, { cache: 'no-store' })
+    .then(r => r.ok ? r.text() : null)
+    .then(t => {
+      if (!t || addr !== macAddr || !setLibrary(t)) return;
+      try { localStorage.setItem('libraryCsv', t); } catch (_) {}
+    })
+    .catch(() => {});
+  macLoading = lib.then(() => fetchWithin(addr + '/list', 10000, { cache: 'no-store' }))
     .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(data => {
       if (addr !== macAddr) return 0;
@@ -1514,6 +1554,7 @@ async function macConnect() {
 $('macConnect').onclick = macConnect;
 $('macAddr').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); macConnect(); } });
 
+try { const t = localStorage.getItem('libraryCsv'); if (t) setLibrary(t); } catch (_) {}   // last copy, for when the Mac is away
 setAddIcon();
 setModeIcon();
 macSetState(macAddr ? 'unknown' : 'none');

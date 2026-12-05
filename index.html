@@ -385,6 +385,22 @@ let nextId = 1, nextKey = 1;
 let shuffle = true, searching = false, filtering = false, dragging = false;
 const filter = new Set();
 const albums = new Map();
+/* ---------- "Other": artists with 1–3 songs share one button ----------
+   OTHER sits in `filter` when the Other button is on; otherPick = which small artists are on.
+   counts / small are recounted whenever the library changes. */
+const OTHER = '\u0000other', SMALL_MAX = 3;
+const otherPick = new Set();
+let counts = new Map(), small = new Set();
+function refreshCounts() {
+  counts = new Map();
+  library.forEach(s => artistKeys(s).forEach(a => counts.set(a, (counts.get(a) || 0) + 1)));
+  small = new Set([...counts].filter(([a, n]) => a !== NO_ARTIST && n <= SMALL_MAX).map(([a]) => a));
+  // an artist moving into or out of Other keeps its pick
+  [...filter].forEach(a => {
+    if (a !== OTHER && small.has(a)) { filter.delete(a); albums.delete(a); otherPick.add(a); filter.add(OTHER); }
+  });
+  [...otherPick].forEach(a => { if (!small.has(a)) { otherPick.delete(a); filter.add(a); } });
+}
 const WINDOW = 10;    // the "next 10" at the bottom of the queue
 const RECENT = 10;    // songs played this recently can't be drawn into the next 10
 
@@ -431,6 +447,7 @@ function setLibrary(text) {
   });
   LIB = map;
   library.forEach(s => Object.assign(s, info(s.title)));   // songs already loaded get their info now
+  refreshCounts();
   if (cur) { fillName($('title'), song(cur.id)); $('npTitle').textContent = song(cur.id).name; updateSession(); }
   if (albumMode()) arrangeAlbum(true);
   if (filtering) renderChips();
@@ -449,7 +466,9 @@ const artistKeys = s => s.artists.length ? s.artists : [NO_ARTIST];
 // Album order: artists in the order they were tapped, then album number, then track number
 function cmpAlbum(a, b) {
   const x = song(a), y = song(b), order = [...filter];
-  const rank = s => Math.min(...artistKeys(s).map(k => { const i = order.indexOf(k); return i < 0 ? 1e9 : i; }));
+  const rank = s => Math.min(...artistKeys(s).map(k => {
+    const i = order.indexOf(small.has(k) ? OTHER : k); return i < 0 ? 1e9 : i;
+  }));
   return rank(x) - rank(y) || cmpNum(x.album, y.album) || cmpNum(x.track, y.track)
     || x.name.localeCompare(y.name, 'ja');
 }
@@ -468,11 +487,13 @@ function arrangeAlbum(keepNext) {
   }
   queue = [...vis.slice(start), ...vis.slice(0, start), ...rest];
 }
-// A song shows if any of its artists is picked (and, if albums are picked for that artist, it's on one)
+// A song shows if any of its artists is picked (and, if albums are picked for that artist, it's on one).
+// Small artists count as picked when they're on in the Other row.
 function visible(id) {
   if (!filter.size) return true;
   const s = song(id);
   return artistKeys(s).some(a => {
+    if (small.has(a)) return filter.has(OTHER) && otherPick.has(a);
     if (!filter.has(a)) return false;
     const al = albums.get(a);
     return !al || al.has(s.album);
@@ -592,6 +613,7 @@ function addSongs(items, save) {
     byName.set(key, id);
     ids.push(id);
   });
+  refreshCounts();
   if (save && saving) saveSongs([...ids, ...upgraded]);
   if (!ids.length) { if (upgraded.length) render(); return; }
   if (!albumMode()) shuffleArr(ids);        // so the first song isn't always the first file
@@ -953,19 +975,30 @@ function chip(text, count, on, fn, cls = '') {
 }
 function renderChips() {
   const box = $('chips'), keep = box.scrollTop;
-  const counts = new Map();
-  library.forEach(s => artistKeys(s).forEach(a => counts.set(a, (counts.get(a) || 0) + 1)));
   box.innerHTML = '';
   if (!counts.size) { box.innerHTML = '<span class="label">Add music first</span>'; return; }
-  const artists = [...counts.keys()].sort((a, b) => (a === NO_ARTIST) - (b === NO_ARTIST) || a.localeCompare(b, 'ja'));
+  const byName = (a, b) => a.localeCompare(b, 'ja');
+  const artists = [...counts.keys()].filter(a => !small.has(a))
+    .sort((a, b) => (a === NO_ARTIST) - (b === NO_ARTIST) || byName(a, b));
   artists.forEach(a => box.appendChild(chip(a, counts.get(a), filter.has(a), () => {
     if (filter.has(a)) { filter.delete(a); albums.delete(a); } else filter.add(a);
     filterChanged();
   })));
+  // Other: one button for every artist with 1–3 songs
+  const smalls = [...small].sort(byName);
+  if (smalls.length) {
+    let n = 0;
+    library.forEach(s => { if (s.artists.some(a => small.has(a))) n++; });
+    box.appendChild(chip('Other', n, filter.has(OTHER), () => {
+      if (filter.has(OTHER)) { filter.delete(OTHER); otherPick.clear(); }
+      else { filter.add(OTHER); otherPick.clear(); smalls.forEach(a => otherPick.add(a)); }
+      filterChanged();
+    }));
+  }
   if (filter.size) {
     const c = document.createElement('button');
     c.className = 'chip clear'; c.textContent = 'Clear';
-    c.onclick = () => { filter.clear(); albums.clear(); filterChanged(); };
+    c.onclick = () => { filter.clear(); albums.clear(); otherPick.clear(); filterChanged(); };
     box.appendChild(c);
   }
   // For each picked artist: their albums, by name, in album-number order
@@ -989,6 +1022,25 @@ function renderChips() {
     }, 'album')));
     box.appendChild(g);
   });
+  // Other row: All / Clear all toggle, then each small artist on its own
+  if (filter.has(OTHER) && smalls.length) {
+    const g = document.createElement('div'); g.className = 'group';
+    const l = document.createElement('div'); l.className = 'glabel'; l.textContent = 'Other'; g.appendChild(l);
+    const allOn = smalls.every(a => otherPick.has(a));
+    const t = document.createElement('button');
+    t.className = 'chip clear'; t.textContent = allOn ? 'Clear all' : 'All';
+    t.onclick = () => {
+      otherPick.clear();
+      if (!allOn) smalls.forEach(a => otherPick.add(a));
+      filterChanged();
+    };
+    g.appendChild(t);
+    smalls.forEach(a => g.appendChild(chip(a, counts.get(a), otherPick.has(a), () => {
+      otherPick.has(a) ? otherPick.delete(a) : otherPick.add(a);
+      filterChanged();
+    })));
+    box.appendChild(g);
+  }
   box.scrollTop = keep;
 }
 

@@ -70,6 +70,16 @@
   .act.plus { font-size: 20px; padding: 0; width: 40px; }
   .act.go { background: var(--accent); color: var(--accent-ink); padding: 0; width: 40px; }
   .act.minus { font-size: 22px; padding: 0; width: 40px; background: rgba(210,60,60,.55); color: #fff; }
+  /* Up next handle: hold it, then drag up/down to reorder */
+  .act.grip { padding: 0; width: 40px; display: grid; place-items: center; touch-action: none;
+    -webkit-touch-callout: none; }
+  .act.grip svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+  .row.lifted { z-index: 2; background: var(--surface); box-shadow: 0 6px 18px rgba(0,0,0,.28); transition: none !important; }
+  .row.lifted .act.grip { background: var(--accent); color: var(--accent-ink); }
+  body.reordering .list { overflow-y: hidden; }
+  /* tappable artist names: tap = show only that artist */
+  .alink { cursor: pointer; }
+  .alink:active { opacity: .5; }
   .act:active { transform: scale(.93); }
   .empty { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center;
     padding-bottom: 28px; color: var(--muted); font-size: 15px; pointer-events: none; text-align: center; }
@@ -149,6 +159,14 @@
   .state { flex: none; width: 26px; height: 26px; fill: var(--accent); margin: 0 2px; }
   .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
     font-weight: 600; font-size: 15px; }
+  /* CD button + title share one slot */
+  .head { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+  .cd { flex: none; width: 30px; height: 30px; border: 0; padding: 0; border-radius: 50%; cursor: pointer;
+    background: none; color: var(--accent); display: grid; place-items: center; }
+  .cd svg { width: 100%; height: 100%; fill: currentColor; }
+  .cd.off { color: var(--muted); opacity: .45; }             /* no other songs on this album */
+  .cd.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }   /* album playing in order */
+  .cd:active { transform: scale(.9); }
 
   /* ---------- waveform: mini square at the right end of the bar ---------- */
   .wfmini { flex: none; width: 46px; height: 46px; border: 0; padding: 0; overflow: hidden; cursor: pointer;
@@ -249,7 +267,9 @@
     .t { height: 57px; line-height: 57px; }
     .bar { display: grid; grid-template-columns: auto auto 1fr auto; grid-template-rows: auto auto;
       align-content: center; column-gap: 10px; row-gap: 12px; padding: 0 18px; }
-    .bar .title { grid-column: 1 / 4; grid-row: 1; align-self: center; font-size: 22px; }
+    .bar .head { grid-column: 1 / 4; grid-row: 1; align-self: center; gap: 10px; }
+    .bar .cd { width: 34px; height: 34px; }
+    .bar .title { font-size: 22px; }
     .bar .title .art { display: none; }         /* the artist has its own spot on row 2 */
     .bar .title.long { text-overflow: clip;
       -webkit-mask-image: linear-gradient(to right, #000 75%, transparent);
@@ -333,7 +353,10 @@
     <button class="btn fade" id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
     <button class="btn fade" id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
     <svg class="state fade" viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg>
-    <div class="title fade" id="title">No song</div>
+    <div class="head">
+      <button class="cd fade off" id="cd" aria-label="Play this album in order"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 1.5a10.5 10.5 0 1 0 0 21a10.5 10.5 0 1 0 0-21zm0 7.3a3.2 3.2 0 1 1 0 6.4a3.2 3.2 0 1 1 0-6.4z"/></svg></button>
+      <div class="title fade" id="title">No song</div>
+    </div>
     <div class="artline fade" id="artist"></div>
     <button class="wfmini fade" id="wfMini" aria-label="Waveform"><canvas id="wfMiniC"></canvas></button>
     <div class="npTitle"><span id="npTitle"></span></div>
@@ -520,7 +543,11 @@ function visible(id) {
   if (!filter.size) return true;
   const s = song(id);
   return artistKeys(s).some(a => {
-    if (small.has(a)) return filter.has(OTHER) && otherPick.has(a);
+    if (small.has(a)) {
+      if (!(filter.has(OTHER) && otherPick.has(a))) return false;
+      const al = albums.get(a);                // set by the CD button for a small artist's album
+      return !al || al.has(s.album);
+    }
     if (!filter.has(a)) return false;
     const al = albums.get(a);
     return !al || al.has(s.album);
@@ -534,16 +561,79 @@ function fillName(el, s) {
     el.insertBefore(n, el.firstChild);
   }
   if (s.artists.length) {
-    const a = document.createElement('span'); a.className = 'art'; a.textContent = s.artists.join(', ');
+    const a = document.createElement('span'); a.className = 'art'; artistLinks(a, s.artists);
     el.appendChild(a);
   }
+}
+// Each artist name is its own tap target
+function artistLinks(el, artists) {
+  artists.forEach((a, i) => {
+    if (i) el.appendChild(document.createTextNode(', '));
+    const x = document.createElement('span'); x.className = 'alink'; x.textContent = a;
+    x.onclick = e => {
+      e.stopPropagation();                   // don't play the row / toggle the strip
+      const r = x.closest('.row');
+      if (r && r.dataset.swiped) return;     // the end of a swipe, not a tap
+      filterArtist(a);
+    };
+    el.appendChild(x);
+  });
+}
+// Tap an artist: show only them. Tap the same artist again: show everything.
+function filterArtist(a) {
+  const k = small.has(a) ? OTHER : a;
+  const only = filter.size === 1 && filter.has(k) && !albums.size
+    && (k !== OTHER || (otherPick.size === 1 && otherPick.has(a)));
+  filter.clear(); albums.clear(); otherPick.clear();
+  if (!only) { filter.add(k); if (k === OTHER) otherPick.add(a); }
+  if (searching) setSearching(false);
+  filterChanged();
+  toast(only ? 'Showing everything' : 'Showing ' + a);
 }
 // The player strip: title, artist (own line when the phone is upright), fade if the title is too long
 function fillBar(s) {
   fillName($('title'), s);
-  $('artist').textContent = s.artists.join(', ');
+  const al = $('artist'); al.textContent = ''; artistLinks(al, s.artists);
+  setCd();
   checkLong();
 }
+
+/* ---------- CD button: play the playing song's album in order ----------
+   Green = the album has other songs. Grey = it's the only one (or no album info).
+   Ringed = that album is playing in order right now; tap again to go back to everything. */
+function albumOf(s) {
+  if (!s || s.album == null || !s.artists.length) return null;
+  const a = s.artists[0];
+  let n = 0;
+  library.forEach(x => { if (x.album === s.album && artistKeys(x).includes(a)) n++; });
+  return { a, n };
+}
+function cdIsOn(s, al) {
+  if (!al) return false;
+  const k = small.has(al.a) ? OTHER : al.a, set = albums.get(al.a);
+  return filter.size === 1 && filter.has(k) && albums.size === 1 && !!set && set.size === 1 && set.has(s.album);
+}
+function setCd() {
+  const s = cur && song(cur.id), al = albumOf(s), b = $('cd');
+  b.classList.toggle('off', !al || al.n < 2);
+  b.classList.toggle('on', cdIsOn(s, al));
+}
+$('cd').onclick = e => {
+  e.stopPropagation();
+  const s = cur && song(cur.id), al = albumOf(s);
+  if (!al || al.n < 2) { toast(al ? 'No other songs on this album' : 'No album info for this song'); return; }
+  const wasOn = cdIsOn(s, al);
+  filter.clear(); albums.clear(); otherPick.clear();
+  if (!wasOn) {
+    const k = small.has(al.a) ? OTHER : al.a;
+    filter.add(k); if (k === OTHER) otherPick.add(al.a);
+    albums.set(al.a, new Set([s.album]));
+  }
+  if (searching) setSearching(false);
+  filterChanged();                           // album mode carries on from the playing track
+  toast(wasOn ? 'Album off — showing everything' : (s.albumName || 'Album ' + s.album) + ' — in order');
+};
+$('cd').addEventListener('contextmenu', e => e.preventDefault());
 function checkLong() {
   const t = $('title');
   t.classList.remove('long');
@@ -818,7 +908,6 @@ function playFromUp(j) {                  // no reshuffle
   render();
 }
 function addUp(id) { upNext.push({ key: nextKey++, id }); render(); }
-function upToFront(j) { upNext.unshift(upNext.splice(j, 1)[0]); render(); }
 function removeUp(j) { upNext.splice(j, 1); render(); }
 function playById(id) {                   // tapping a search result
   const j = queue.indexOf(id);
@@ -896,8 +985,90 @@ function swipeable(r, id) {
   r.addEventListener('pointercancel', end);
 }
 
+/* ---------- Up next: hold the ≡ handle, then drag to reorder ----------
+   On screen the group runs bottom-up: the row nearest the player strip plays first. */
+const LIFT_MS = 350;
+let reorder = null;
+function gripBtn() {
+  const b = document.createElement('button');
+  b.className = 'act grip'; b.setAttribute('aria-label', 'Hold and drag to reorder');
+  b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg>';
+  b.onclick = e => e.stopPropagation();     // a plain tap does nothing
+  b.addEventListener('contextmenu', e => e.preventDefault());
+  return b;
+}
+function reorderable(r, g) {
+  g.addEventListener('pointerdown', e => {
+    if (e.button > 0 || reorder) return;
+    e.stopPropagation();
+    try { g.setPointerCapture(e.pointerId); } catch (_) {}
+    const st = { id: e.pointerId, r, g, x0: e.clientX, y0: e.clientY, y: e.clientY, lifted: false };
+    st.timer = setTimeout(() => lift(st), LIFT_MS);
+    reorder = st;
+  });
+  g.addEventListener('pointermove', e => {
+    const st = reorder;
+    if (!st || st.g !== g || e.pointerId !== st.id) return;
+    st.y = e.clientY;
+    if (!st.lifted) {                         // moved before the hold finished: not a reorder
+      if (Math.abs(e.clientY - st.y0) > 10 || Math.abs(e.clientX - st.x0) > 10) { clearTimeout(st.timer); reorder = null; }
+      return;
+    }
+    dragTo(st);
+  });
+  const end = e => {
+    const st = reorder;
+    if (!st || st.g !== g || e.pointerId !== st.id) return;
+    drop(st, e.type === 'pointerup');
+  };
+  g.addEventListener('pointerup', end);
+  g.addEventListener('pointercancel', end);
+}
+function lift(st) {
+  if (reorder !== st || !st.r.isConnected) { reorder = null; return; }
+  st.lifted = true;
+  st.rows = [...list.querySelectorAll('.row.up')];
+  st.from = st.to = st.rows.indexOf(st.r);
+  st.tops = st.rows.map(x => x.offsetTop);
+  st.step = st.rows.length > 1 ? st.tops[1] - st.tops[0] : st.r.offsetHeight;
+  st.rows.forEach(x => { if (x !== st.r) x.style.transition = 'transform .18s ease'; });
+  st.r.classList.add('lifted');
+  document.body.classList.add('reordering');
+  if (navigator.vibrate) navigator.vibrate(10);
+  dragTo(st);
+}
+function dragTo(st) {
+  const n = st.rows.length, min = st.tops[0] - st.tops[st.from], max = st.tops[n - 1] - st.tops[st.from];
+  const dy = Math.min(max + st.step * .4, Math.max(min - st.step * .4, st.y - st.y0));
+  st.r.style.transform = `translateY(${dy}px)`;
+  st.to = Math.min(n - 1, Math.max(0, st.from + Math.round(dy / st.step)));
+  st.rows.forEach((x, i) => {
+    if (x === st.r) return;
+    let s = 0;
+    if (st.to > st.from && i > st.from && i <= st.to) s = -st.step;
+    else if (st.to < st.from && i < st.from && i >= st.to) s = st.step;
+    x.style.transform = s ? `translateY(${s}px)` : '';
+  });
+}
+function drop(st, ok) {
+  clearTimeout(st.timer);
+  reorder = null;
+  if (!st.lifted) return;
+  document.body.classList.remove('reordering');
+  st.r.dataset.swiped = '1';                  // the lift-off isn't a tap on the row
+  setTimeout(() => { delete st.r.dataset.swiped; }, 350);
+  if (ok && st.r.isConnected && st.to !== st.from) {
+    const order = st.rows.map(x => x.dataset.key);          // screen order, top → bottom
+    const [m] = order.splice(st.from, 1); order.splice(st.to, 0, m);
+    const byKey = new Map(upNext.map(u => [String(u.key), u]));
+    const fresh = order.reverse().map(k => byKey.get(k)).filter(Boolean);   // bottom row plays first
+    if (fresh.length === upNext.length) upNext = fresh;     // Up next changed mid-drag: leave it
+  }
+  render();
+}
+
 function render() {
-  macTidy(); prefetchNext();                 // the queue may have changed: keep the right Mac song ready
+  macTidy(); prefetchNext();                // the queue may have changed: keep the right Mac song ready
   const fromBottom = list.scrollHeight - list.scrollTop;   // keep the user's scroll spot
   const first = list.children.length === 0;
   list.innerHTML = '';
@@ -926,10 +1097,11 @@ function render() {
     list.appendChild(row(song(id), '', () => playFromQueue(j), [btn('＋', 'plus', () => addUp(id))], id));
   }
   for (let j = upNext.length - 1; j >= 0; j--) {
-    list.appendChild(row(song(upNext[j].id), 'up', () => playFromUp(j), [
-      btn('Play next', '', () => upToFront(j)),
-      btn('−', 'minus', () => removeUp(j)),
-    ]));
+    const g = gripBtn();
+    const r = row(song(upNext[j].id), 'up', () => playFromUp(j), [g, btn('−', 'minus', () => removeUp(j))]);
+    r.dataset.key = upNext[j].key;
+    reorderable(r, g);
+    list.appendChild(r);
   }
   if (filter.size && !shown) {
     const l = document.createElement('div'); l.className = 'label';
@@ -941,15 +1113,18 @@ function render() {
 }
 
 /* ---------- Search ---------- */
-$('searchBtn').onclick = () => {
-  searching = !searching;
+// Opened by the search button or a swipe down on the player strip; closed by the ✕
+function setSearching(on) {
+  searching = on;
+  if (on && filtering) setFiltering(false);
   document.body.classList.toggle('searching', searching);
   $('searchIcon').innerHTML = searching ? CLOSE_ICON : SEARCH_ICON;
   $('q').value = '';
   list.innerHTML = '';                      // so the list re-opens scrolled to the bottom
   render();
   if (searching) { list.scrollTop = 0; $('q').focus(); }
-};
+}
+$('searchBtn').onclick = () => setSearching(!searching);
 $('q').oninput = () => { render(); list.scrollTop = 0; };
 
 /* ---------- Randomize ---------- */
@@ -1381,6 +1556,12 @@ function sheetMove(e) {
   if (d.mode === '?') {
     if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;       // still a tap
     suppressClick = true;                                   // moved: not a tap any more
+    // strip closed + pulled down = open search (same as the search button)
+    if (!npOpen && d.from === 'bar' && dy > 0 && Math.abs(dy) > Math.abs(dx)) {
+      d.mode = 'search';
+      try { d.el.setPointerCapture(d.id); } catch (_) {}
+      return;
+    }
     const rightWay = npOpen ? dy > 0 : dy < 0;              // closed: up only · open: down only
     if (Math.abs(dy) <= Math.abs(dx) || !rightWay) { d.mode = 'no'; return; }
     d.mode = 'y';
@@ -1398,6 +1579,10 @@ function sheetUp(e) {
   sheet = null;
   setTimeout(() => { suppressClick = false; }, 350);
   if (d.mode === '?') { if (e.type === 'pointerup' && d.from === 'squircle') cycleColours(); return; }
+  if (d.mode === 'search') {                                // focus() inside the lift keeps the keyboard allowed
+    if (e.type === 'pointerup' && e.clientY - d.y0 > 20 && !searching) setSearching(true);
+    return;
+  }
   if (d.mode !== 'y') return;
   if (e.type !== 'pointerup') return npSettle(npOpen);       // cancelled: go back
   let open;

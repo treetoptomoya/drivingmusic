@@ -238,6 +238,32 @@
     overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; transition: opacity .25s; }
   .toast.show { opacity: 1; }
 
+  /* ---------- Phone upright: tall player strip, raised scrubber, dead strip at the very bottom ----------
+     Strip: row 1 = title (long titles fade out over the last quarter) … waveform
+            row 2 = ⏮ ⏭ pills, then the artist.  No play/pause icon (tapping the strip still plays/pauses). */
+  .artline { display: none; }
+  @media (orientation: portrait) {
+    :root { --barH: 128px; --dead: 8px; }       /* --dead: untouchable strip under the scrubber */
+    body { padding-bottom: var(--dead); }
+    .scrub { height: 57px; }
+    .t { height: 57px; line-height: 57px; }
+    .bar { display: grid; grid-template-columns: auto auto 1fr auto; grid-template-rows: auto auto;
+      align-content: center; column-gap: 10px; row-gap: 12px; padding: 0 18px; }
+    .bar .title { grid-column: 1 / 4; grid-row: 1; align-self: center; font-size: 22px; }
+    .bar .title .art { display: none; }         /* the artist has its own spot on row 2 */
+    .bar .title.long { text-overflow: clip;
+      -webkit-mask-image: linear-gradient(to right, #000 75%, transparent);
+              mask-image: linear-gradient(to right, #000 75%, transparent); }
+    .bar .wfmini { grid-column: 4; grid-row: 1; align-self: center; }
+    .bar #prev { grid-column: 1; grid-row: 2; }
+    .bar #next { grid-column: 2; grid-row: 2; }
+    .bar .btn { width: 78px; height: 38px; border-radius: 19px; }
+    .bar .state { display: none; }
+    .artline { display: block; grid-column: 3 / 5; grid-row: 2; align-self: center; margin-left: 6px; min-width: 0;
+      color: var(--accent); font-size: 16px; font-weight: 500;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  }
+
   @media (orientation: landscape) and (max-height: 500px) {
     :root { --barH: 52px; }
     .row { min-height: 44px; }
@@ -308,6 +334,7 @@
     <button class="btn fade" id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
     <svg class="state fade" viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg>
     <div class="title fade" id="title">No song</div>
+    <div class="artline fade" id="artist"></div>
     <button class="wfmini fade" id="wfMini" aria-label="Waveform"><canvas id="wfMiniC"></canvas></button>
     <div class="npTitle"><span id="npTitle"></span></div>
   </section>
@@ -448,7 +475,7 @@ function setLibrary(text) {
   LIB = map;
   library.forEach(s => Object.assign(s, info(s.title)));   // songs already loaded get their info now
   refreshCounts();
-  if (cur) { fillName($('title'), song(cur.id)); $('npTitle').textContent = song(cur.id).name; updateSession(); }
+  if (cur) { fillBar(song(cur.id)); $('npTitle').textContent = song(cur.id).name; updateSession(); }
   if (albumMode()) arrangeAlbum(true);
   if (filtering) renderChips();
   render();
@@ -511,6 +538,18 @@ function fillName(el, s) {
     el.appendChild(a);
   }
 }
+// The player strip: title, artist (own line when the phone is upright), fade if the title is too long
+function fillBar(s) {
+  fillName($('title'), s);
+  $('artist').textContent = s.artists.join(', ');
+  checkLong();
+}
+function checkLong() {
+  const t = $('title');
+  t.classList.remove('long');
+  t.classList.toggle('long', t.scrollWidth > t.clientWidth + 1);
+}
+window.addEventListener('resize', checkLong);   // turning the phone changes the space
 
 /* ---------- Little message ---------- */
 let toastTimer = null;
@@ -634,7 +673,7 @@ let loadedId = null, loadedUrl = null;      // the song whose sound is actually 
 function setCurrent(c, autoplay) {
   cur = c;
   const s = song(c.id), token = ++loadToken;
-  fillName($('title'), s);
+  fillBar(s);
   $('npTitle').textContent = s.name;
   updateSession();
   if (!s.mac) return setSrc(s.url, autoplay);
@@ -864,7 +903,7 @@ function render() {
   list.innerHTML = '';
   $('empty').style.display = library.size ? 'none' : 'flex';
   $('add').classList.toggle('hi', !library.size);
-  if (cur) fillName($('title'), song(cur.id));   // track number appears/disappears with album mode
+  if (cur) fillBar(song(cur.id));                // track number appears/disappears with album mode
 
   if (searching) {
     const term = $('q').value.trim().toLowerCase();
